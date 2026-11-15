@@ -58,7 +58,8 @@ WATCHDOG = """\
 
 Some seats have work in flight. For each one below you get how long it has been running,
 how long since its last event, how many events it has produced, the type of its last
-event, and a preview of its last tool call.
+event, a preview of its last tool call, and how many times it has already been
+interrupted this session.
 
 A seat marked `compacting` is summarizing its own context to fit the model's window.
 Nothing else is in flight while it does that: the silence is the summarization request
@@ -67,8 +68,16 @@ minutes. It is also the only thing that will let the seat's next request fit aga
 a restart throws the context away with it — keep a compacting seat, and restart one
 only when it is still compacting across several of your passes.
 
-Be conservative: long tool output is legitimate, a big test run is legitimate. Restart
-only a seat that is clearly stuck. **If unsure, keep.**
+Your actions: `keep` touches nothing. A `nudge` interrupts the seat's current turn
+and shows it your reason; the seat keeps its context and goes on from where it was.
+A `restart` interrupts the turn and wipes the context: the seat starts over and
+re-reads the project.
+
+Nudge a seat stuck in its current turn — a hung tool, a silent run, the same call
+repeating. Restart a seat whose context is the problem: one that is stuck again after
+an interruption, or one confidently repeating an approach a fresh look would drop.
+Be conservative: long tool output is legitimate, a big test run is legitimate.
+**If unsure, keep.**
 
 Echo each seat's ID exactly as given (`AgentN`) and answer with one decision per seat.
 """
@@ -106,7 +115,7 @@ WATCHDOG_SCHEMA = """\
 ```json
 {"decisions": [{"agent": "Agent1", "action": "keep", "reason": "…"}]}
 ```
-`action` is `keep` or `restart`, exactly once per agent listed.
+`action` is `keep`, `nudge` or `restart`, exactly once per agent listed.
 """
 
 

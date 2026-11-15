@@ -967,7 +967,7 @@ def parse_watchdog(payload: str) -> tuple[list[dict], list[str]]:
             continue
         agent = text_of(pick(entry, "agent")).strip()
         action = fold(pick(entry, "action"))
-        if action in ("restart", "keep"):
+        if action in ("restart", "nudge", "keep"):
             pass
         elif pick(entry, "restart") is not None:
             action = "restart" if pick(entry, "restart") else "keep"

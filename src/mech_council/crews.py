@@ -279,6 +279,11 @@ class CrewLanes:
         if crew is not None and crew.lanes is not None:
             await crew.lanes.abort_member(file_base)
 
+    async def nudge_member(self, file_base: str, *, why: str) -> None:
+        crew = self.crews.crew_of_file_base(file_base)
+        if crew is not None and crew.lanes is not None:
+            await crew.lanes.nudge_member(file_base, why=why)
+
     async def restart_member(self, file_base: str, *, why: str) -> None:
         crew = self.crews.crew_of_file_base(file_base)
         if crew is not None and crew.lanes is not None:

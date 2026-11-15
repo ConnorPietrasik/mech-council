@@ -63,18 +63,19 @@ class Brief:
 def render_digest(rows: list[dict]) -> str:
     lines = []
     for row in rows:
+        nudged = f" · interrupted {row['nudges']} time(s) this session" if row.get("nudges") else ""
         if row.get("compacting"):
             # its last tool's args are stale: showing them reads as a hung tool call
             lines.append(
                 f"- {row['agent']}: compacting · "
                 f"{row['idle']:.0f}s since the last event · {row['elapsed']:.0f}s in this ask · "
-                f"{row['events']} event(s)"
+                f"{row['events']} event(s){nudged}"
             )
             continue
         lines.append(
             f"- {row['agent']}: {row.get('tool_name') or 'no tool call yet'} (last event: {row.get('last_event') or 'none'}) · "
             f"{row['idle']:.0f}s since the last event · {row['elapsed']:.0f}s in this ask · "
-            f"{row['events']} event(s)\n"
+            f"{row['events']} event(s){nudged}\n"
             f"    args: {row['last_tool'] or '(none)'}"
         )
     return "\n".join(lines)

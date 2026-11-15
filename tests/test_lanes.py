@@ -16,7 +16,7 @@ from mech_council.console import Console as RunConsole
 from mech_council.deliberation import escalations
 from mech_council.deliberation.state import Docket
 from mech_council.humaninput import Checkpoint
-from mech_council.members import Members
+from mech_council.members import MemberGone, Members
 from mech_council.pi_rpc import Answer, ChildGone
 from mech_council.prompts.brief import Brief
 from mech_council.watchdog import Watchdog
@@ -34,6 +34,9 @@ class FakeRpc:
         self.activity = None
         self.aborts = 0
         self.prompts = 0
+        self.aborted = False
+        self.abort_ok = True  # the abort's ack arrives
+        self.abort_settles = True  # the abort actually interrupts the turn
 
     async def ask(self, message, *, timeout=None):
         self.calls.append(message)
@@ -42,20 +45,31 @@ class FakeRpc:
         item = self.script.pop(0) if self.script else {"text": ""}
         if isinstance(item, Exception):
             raise item
-        self.inflight = asyncio.get_running_loop().create_future()
+        self.aborted = False
         if item.get("hang"):
+            self.inflight = asyncio.get_running_loop().create_future()
             self.activity = _Activity(started=time.monotonic(), last_event=time.monotonic())
             try:
                 await asyncio.wait_for(self.inflight, float(item["hang"]))
             except TimeoutError:
                 pass
-        return Answer(text=item.get("text", ""), stop_reason=item.get("stop", "stop"), error_message=item.get("error", ""), settled=True)
+        return Answer(
+            text=item.get("text", ""),
+            stop_reason=item.get("stop", "stop"),
+            error_message=item.get("error", ""),
+            aborted=self.aborted,
+            settled=True,
+        )
 
     async def abort(self):
         self.aborts += 1
-        inflight = getattr(self, "inflight", None)
-        if inflight is not None and not inflight.done():
-            inflight.set_result(None)
+        if not self.abort_ok:
+            return False
+        if self.abort_settles:
+            self.aborted = True
+            inflight = getattr(self, "inflight", None)
+            if inflight is not None and not inflight.done():
+                inflight.set_result(None)
         return True
 
     async def close_stdin(self):
@@ -88,6 +102,8 @@ class FakeMember:
 class FakeMembers:
     def __init__(self, members: dict):
         self.members = members  # keyed by file_base, exactly as the real one is
+        self.stopping = False
+        self.fail_restart = False  # the next restart fails the way a real one does: no replacement lands
 
     def file_base_for(self, agent_id):
         # The real registry answers in either vocabulary; so does this one.
@@ -112,9 +128,17 @@ class FakeMembers:
         return SPEC[self.members[file_base].file_base]
 
     async def restart(self, file_base, *, why=""):
+        if self.fail_restart:
+            self.fail_restart = False
+            raise MemberGone("the replacement never came up")
         member = self.members[file_base]
         member.restarts += 1
-        return member
+        replacement = getattr(member, "replacement", None)
+        if replacement is not None:
+            # a real restart spawns a new process: a new member with a new session
+            replacement.restarts = member.restarts
+            self.members[file_base] = replacement
+        return self.members[file_base]
 
 
 SPEC = {
@@ -877,6 +901,250 @@ def test_a_restart_decision_aborts_then_restarts_that_one_member():
     parsed, member, console = run(main())
     assert parsed and member.restarts == 1 and member.rpc.aborts == 1
     assert any(e["type"] == "watchdog_restart" for e in console.events)
+
+
+def test_a_nudge_interrupts_the_turn_and_keeps_the_session():
+    """A nudge spends the seat's turn, not its session: interrupted, told why, and re-asked in the same session."""
+
+    async def main():
+        decisions = '{"decisions": [{"agent": "Agent1", "action": "nudge", "reason": "no event for 400s"}]}'
+        board, members, console, watchdog = chair_board({"chair": [{"text": decisions}]})
+        seat = members.members["seat1-one"]
+        seat.rpc.script = [{"hang": 5, "text": verdict()}, {"text": verdict()}]
+        ask = asyncio.create_task(
+            board.ask_agent("Agent1", "go", round_=1, kind="verdict", parse_kw={"mode": "review", "me": "seat1-one", "known_items": set()})
+        )
+        await asyncio.sleep(0.05)  # let the ask hang
+        parsed = await watchdog.pass_once()
+        outcome = await asyncio.wait_for(ask, 5)
+        return parsed, seat, outcome, console, board
+
+    parsed, seat, outcome, console, board = run(main())
+    assert parsed["decisions"][0]["action"] == "nudge"
+    assert seat.rpc.aborts == 1, "the nudge interrupts the turn"
+    assert seat.restarts == 0, "and spends no session: no restart"
+    assert len(seat.rpc.calls) == 2, "the seat is re-prompted once, in the same session"
+    assert "no event for 400s" in seat.rpc.calls[1], "the chair's reason reaches the seat"
+    assert outcome.data is not None and outcome.prompts == 2
+    assert board.nudges == {"seat1-one": 1}
+    assert any(e["type"] == "watchdog_nudge" for e in console.events)
+    assert any(e["type"] == "seat_nudged" for e in console.events)
+
+
+def test_a_nudge_that_does_not_take_takes_the_restart_path():
+    """The ladder: nudge first, and when the nudge's re-prompt fails, restart — the fresh seat gets the full prompt."""
+
+    async def main():
+        decisions = '{"decisions": [{"agent": "Agent1", "action": "nudge", "reason": "looping"}]}'
+        board, members, console, watchdog = chair_board({"chair": [{"text": decisions}]})
+        seat = members.members["seat1-one"]
+        seat.rpc.script = [{"hang": 5, "text": ""}, GONE, {"text": verdict()}]
+        ask = asyncio.create_task(
+            board.ask_agent("Agent1", "go", round_=1, kind="verdict", parse_kw={"mode": "review", "me": "seat1-one", "known_items": set()})
+        )
+        await asyncio.sleep(0.05)
+        await watchdog.pass_once()
+        outcome = await asyncio.wait_for(ask, 5)
+        return outcome, seat, console, board
+
+    outcome, seat, console, board = run(main())
+    assert seat.rpc.aborts == 1
+    assert seat.restarts == 1, "the failed nudge burns the context: one restart and one re-ask"
+    assert outcome.data is not None and outcome.prompts == 3
+    assert board.nudges.get("seat1-one") is None, "the restart starts a fresh session: the count does not carry over"
+    assert any(e["type"] == "nudge_failed" for e in console.events)
+
+
+def test_a_nudge_whose_abort_does_not_land_leaves_no_reason_behind():
+    """An abort that does not take settles no ask: the reason is dropped, not kept for the seat's next interrupted ask."""
+
+    async def main():
+        decisions = '{"decisions": [{"agent": "Agent1", "action": "nudge", "reason": "looping"}]}'
+        board, members, console, watchdog = chair_board({"chair": [{"text": decisions}]})
+        seat = members.members["seat1-one"]
+        seat.rpc.script = [{"hang": 0.2, "text": verdict()}]
+        seat.rpc.abort_ok = False  # the abort never lands: the turn settles on its own
+        ask = asyncio.create_task(
+            board.ask_agent("Agent1", "go", round_=1, kind="verdict", parse_kw={"mode": "review", "me": "seat1-one", "known_items": set()})
+        )
+        await asyncio.sleep(0.05)
+        await watchdog.pass_once()
+        outcome = await asyncio.wait_for(ask, 5)
+        return outcome, board, console, seat
+
+    outcome, board, console, seat = run(main())
+    assert seat.rpc.aborts == 1
+    assert outcome.data is not None, "the turn settled on its own: the ask completes"
+    assert board._nudge_why == {}, "the undelivered reason is dropped, not kept for a later ask"
+    assert board.nudges.get("seat1-one") is None, "a nudge that did not take is not counted"
+    assert not [e for e in console.events if e["type"] == "seat_nudged"]
+
+
+def test_a_nudge_whose_turn_settles_first_leaves_no_reason_behind():
+    """The turn beats the acked abort: the ask settles normally and must not keep the reason for the seat's next interrupted ask."""
+
+    async def main():
+        decisions = '{"decisions": [{"agent": "Agent1", "action": "nudge", "reason": "looping"}]}'
+        board, members, console, watchdog = chair_board({"chair": [{"text": decisions}]})
+        seat = members.members["seat1-one"]
+        seat.rpc.script = [{"hang": 0.2, "text": verdict()}]
+        seat.rpc.abort_settles = False  # acked, but the turn finishes before the interrupt
+        ask = asyncio.create_task(
+            board.ask_agent("Agent1", "go", round_=1, kind="verdict", parse_kw={"mode": "review", "me": "seat1-one", "known_items": set()})
+        )
+        await asyncio.sleep(0.05)
+        await watchdog.pass_once()
+        outcome = await asyncio.wait_for(ask, 5)
+        return outcome, board, console, seat
+
+    outcome, board, console, seat = run(main())
+    assert seat.rpc.aborts == 1
+    assert outcome.data is not None, "the turn settled on its own: the ask completes"
+    assert board._nudge_why == {}, "the undelivered reason is dropped, not kept for a later ask"
+    assert board.nudges.get("seat1-one") is None, "a nudge that did not take is not counted"
+    assert not [e for e in console.events if e["type"] == "seat_nudged"]
+
+
+def test_a_watchdog_restart_re_asks_the_replacement_not_the_old_session():
+    """The pre-restart abort settles the in-flight ask cleanly: the ask lane re-asks the full prompt
+    once, in the replacement, instead of racing the watchdog with a second restart."""
+
+    async def main():
+        decisions = '{"decisions": [{"agent": "Agent1", "action": "restart", "reason": "no event for 400s"}]}'
+        board, members, console, watchdog = chair_board({"chair": [{"text": decisions}]})
+        seat = members.members["seat1-one"]
+        seat.rpc.script = [{"hang": 5, "text": "a half-answer"}]
+        replacement = FakeMember("seat1-one", "Agent1", FakeRpc([{"text": verdict()}]))
+        seat.replacement = replacement
+        ask = asyncio.create_task(
+            board.ask_agent("Agent1", "go", round_=1, kind="verdict", parse_kw={"mode": "review", "me": "seat1-one", "known_items": set()})
+        )
+        await asyncio.sleep(0.05)
+        await watchdog.pass_once()
+        outcome = await asyncio.wait_for(ask, 5)
+        return outcome, members, replacement, console
+
+    outcome, members, replacement, console = run(main())
+    assert members.members["seat1-one"] is replacement
+    assert replacement.restarts == 1, "the watchdog's one restart, and no second one from the ask lane"
+    assert replacement.rpc.calls == ["go"], "the replacement is asked the prompt, once, in full"
+    assert outcome.data is not None and outcome.prompts == 2
+    assert not [e for e in console.events if e["type"] == "ask_failed"], "the aborted turn is not a failure: the watchdog owned the restart"
+
+
+def test_an_aborted_turn_with_no_replacement_takes_the_restart_path():
+    """A bare abort that is not a pre-restart (the shutdown's `abort_all`) still recovers:
+    the half-answer is not returned as the answer, the lane restarts and re-asks."""
+
+    async def main():
+        board, members, console, _ = lanes(script={"seat1-one": [{"hang": 5, "text": "a half-answer"}, {"text": verdict()}]})
+        seat = members.members["seat1-one"]
+        ask = asyncio.create_task(
+            board.ask_agent("Agent1", "go", round_=1, kind="verdict", parse_kw={"mode": "review", "me": "seat1-one", "known_items": set()})
+        )
+        await asyncio.sleep(0.05)
+        board.closing = True  # the shutdown's abort: no replacement is coming
+        await board.abort_member("seat1-one")
+        outcome = await asyncio.wait_for(ask, 5)
+        return outcome, seat
+
+    outcome, seat = run(main())
+    assert seat.restarts == 1, "with no replacement the lane restarts on its own"
+    assert outcome.data is not None and outcome.text == verdict(), "the re-asked verdict, not the aborted half-answer"
+
+
+def test_a_failed_watchdog_restart_does_not_stall_the_ask():
+    """The watchdog's restart fails and leaves the dead seat: the aborted ask sees the failed restart,
+    does not wait out the replacement budget, and restarts the seat on its own."""
+
+    async def main():
+        decisions = '{"decisions": [{"agent": "Agent1", "action": "restart", "reason": "no event for 400s"}]}'
+        board, members, console, watchdog = chair_board({"chair": [{"text": decisions}]})
+        seat = members.members["seat1-one"]
+        seat.rpc.script = [{"hang": 5, "text": "a half-answer"}, {"text": verdict()}]
+        members.fail_restart = True  # the watchdog's restart fails; the lane's own will not
+        ask = asyncio.create_task(
+            board.ask_agent("Agent1", "go", round_=1, kind="verdict", parse_kw={"mode": "review", "me": "seat1-one", "known_items": set()})
+        )
+        await asyncio.sleep(0.05)
+        await watchdog.pass_once()
+        outcome = await asyncio.wait_for(ask, 5)
+        return outcome, seat, console
+
+    outcome, seat, console = run(main())
+    assert any(e["type"] == "member_spawn_failed" for e in console.events), "the watchdog reported the failed restart"
+    assert seat.restarts == 1, "the lane's own restart, not a second watchdog one"
+    assert seat.rpc.calls == ["go", "go"], "the re-asked prompt, in full"
+    assert outcome.data is not None and outcome.prompts == 2
+
+
+def test_a_second_nudge_takes_the_restart_path_carrying_the_second_reason():
+    """The chair interrupts the same session twice: the ladder takes the restart path, and the
+    second reason rides into it — the nudge_failed event and the restart, not a bare abort note."""
+
+    async def main():
+        first = '{"decisions": [{"agent": "Agent1", "action": "nudge", "reason": "no event for 400s"}]}'
+        second = '{"decisions": [{"agent": "Agent1", "action": "nudge", "reason": "looping again"}]}'
+        board, members, console, watchdog = chair_board({"chair": [{"text": first}, {"text": second}]})
+        seat = members.members["seat1-one"]
+        seat.rpc.script = [{"hang": 5, "text": ""}, {"hang": 5, "text": ""}, {"text": verdict()}]
+        ask = asyncio.create_task(
+            board.ask_agent("Agent1", "go", round_=1, kind="verdict", parse_kw={"mode": "review", "me": "seat1-one", "known_items": set()})
+        )
+        await asyncio.sleep(0.05)
+        await watchdog.pass_once()
+        await asyncio.sleep(0.05)
+        await watchdog.pass_once()
+        outcome = await asyncio.wait_for(ask, 5)
+        return outcome, seat, console
+
+    outcome, seat, console = run(main())
+    assert seat.restarts == 1, "the second interruption burns the context: one restart, one re-ask"
+    assert outcome.data is not None and outcome.prompts == 3
+    failed = [e for e in console.events if e["type"] == "nudge_failed"]
+    assert failed and "looping again" in failed[0]["reason"], "the chair's second reason rides into the restart"
+
+
+def test_the_digest_carries_how_many_times_the_seat_was_nudged():
+    async def main():
+        board, members, _console, _ = lanes(script={})
+        board.nudges["seat1-one"] = 2
+        members.members["seat1-one"].rpc.activity = _Activity(started=time.monotonic(), last_event=time.monotonic())
+        board.in_flight["Agent1"] = "seat1-one"
+        return board.digest()
+
+    rows = run(main())
+    assert rows[0]["nudges"] == 2
+
+
+def test_the_chairs_digest_shows_the_already_interrupted_seat():
+    rows = [
+        {
+            "agent": "Agent1",
+            "tool_name": "bash",
+            "last_event": "tool_execution_end",
+            "compacting": False,
+            "idle": 436.0,
+            "elapsed": 834.0,
+            "events": 21,
+            "last_tool": "pytest -x",
+            "nudges": 1,
+        },
+        {
+            "agent": "Agent2",
+            "tool_name": "read",
+            "last_event": "tool_execution_end",
+            "compacting": False,
+            "idle": 12.0,
+            "elapsed": 60.0,
+            "events": 9,
+            "last_tool": "path=src/app.py",
+            "nudges": 0,
+        },
+    ]
+    prompt = Brief(mode="review", project="/proj").watchdog(rows)
+    assert "interrupted 1 time(s) this session" in prompt
+    assert prompt.count("time(s) this session") == 1, "an untouched seat is not marked"
 
 
 def test_a_pass_naming_an_id_that_is_not_on_the_roster_restarts_nobody():

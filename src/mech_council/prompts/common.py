@@ -343,6 +343,17 @@ def peer_pass_task(listing: str, mode: str, human: str = "blocking") -> str:
     )
 
 
+def nudge_ask(why: str) -> str:
+    """The watchdog's interrupt, in the seat's own session: the original ask is still in its context."""
+    reason = why.strip()
+    verdict = f" — {reason}" if reason else ""
+    return (
+        "Your last turn was interrupted: the chair watched it and judged it stuck"
+        f"{verdict}. Your context so far is intact. Reconsider your approach in light of that"
+        " observation, then continue and answer the ask above."
+    )
+
+
 def repair_ask(mode: str, phase: str, error: str, previous: str, human: str = "blocking") -> str:
     return "\n".join(
         [

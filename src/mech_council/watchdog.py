@@ -10,7 +10,7 @@ from .console import Console
 
 
 class LanesLike(Protocol):
-    """What the watchdog reads of the lanes: a busy chair, a digest, and the restart route."""
+    """What the watchdog reads of the lanes: a busy chair, a digest, and the nudge and restart routes."""
 
     @property
     def chair_busy(self) -> bool: ...
@@ -20,6 +20,8 @@ class LanesLike(Protocol):
     def resolve(self, label: str) -> str | None: ...
 
     def display_for(self, file_base: str) -> str: ...
+
+    async def nudge_member(self, file_base: str, *, why: str) -> None: ...
 
     async def abort_member(self, file_base: str) -> None: ...
 
@@ -85,22 +87,29 @@ class Watchdog:
             label = decision.get("agent") or decision.get("id") or ""
             action = decision.get("action") or ""
             reason = decision.get("reason") or decision.get("note") or ""
+            file_base = self.lanes.resolve(label)
+            if file_base is None:
+                self.console.event("watchdog_unknown_agent", member=label)
+                self.console.say(f"watchdog: the chair named {label!r}, which is not a member of this run — nobody is touched")
+                continue
             if action == "restart":
-                file_base = self.lanes.resolve(label)
-                if file_base is None:
-                    self.console.event("watchdog_unknown_agent", member=label)
-                    self.console.say(f"watchdog: the chair named {label!r}, which is not a member of this run — nobody is restarted")
-                    continue
                 self.console.event("watchdog_restart", member=label, reason=reason)
                 self.console.say(f"watchdog: restarting {self.lanes.display_for(file_base)} ({reason or 'no reason given'})")
                 await self._restart(file_base, reason or "watchdog restart")
+            elif action == "nudge":
+                self.console.event("watchdog_nudge", member=label, reason=reason)
+                self.console.say(f"watchdog: nudging {self.lanes.display_for(file_base)} ({reason or 'no reason given'})")
+                await self._nudge(file_base, reason)
             elif action == "keep":
                 if reason:
                     self.console.event("watchdog_keep", member=label, note=reason)
             else:
-                # a restart wipes the seat's session, so only a spelled-out restart may spend it
+                # a nudge spends the seat's turn and a restart its session: only those two may touch it
                 self.console.event("watchdog_unknown_action", member=label, action=action)
-                self.console.say(f"watchdog: {action or 'nothing'} is not keep or restart for {label!r} — the seat is kept")
+                self.console.say(f"watchdog: {action or 'nothing'} is not keep, nudge or restart for {label!r} — the seat is kept")
+
+    async def _nudge(self, file_base: str, why: str) -> None:
+        await self.lanes.nudge_member(file_base, why=why)
 
     async def _restart(self, file_base: str, why: str) -> None:
         try:
