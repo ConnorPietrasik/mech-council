@@ -1117,6 +1117,52 @@ def test_the_digest_carries_how_many_times_the_seat_was_nudged():
     assert rows[0]["nudges"] == 2
 
 
+def test_the_digest_gives_the_whole_call_to_a_seat_still_silent_after_a_pass():
+    """The preview is a guess; a seat that stays silent across a whole pass has earned the chair the full
+    call, and a seat that was just seen keeps its preview."""
+
+    async def main():
+        board, members, _console, _ = lanes(script={}, watchdog=300)
+        command = "pytest -x " + "t" * 2500
+        stuck = _Activity(started=time.monotonic() - 610, last_event=time.monotonic() - 610)
+        stuck.last_tool, stuck.last_event_name = "bash", "tool_execution_start"
+        stuck.last_tool_args = {"command": command}
+        members.members["seat1-one"].rpc.activity = stuck
+        board.in_flight["Agent1"] = "seat1-one"
+        fresh = _Activity(started=time.monotonic() - 10, last_event=time.monotonic())
+        fresh.last_tool = "bash"
+        fresh.last_tool_args = {"command": command}
+        members.members["seat2-two"].rpc.activity = fresh
+        board.in_flight["Agent2"] = "seat2-two"
+        return board.digest()
+
+    rows = run(main())
+    by_agent = {row["agent"]: row for row in rows}
+    assert by_agent["Agent1"]["last_tool_full"] == "pytest -x " + "t" * 2500, "silence across a whole pass earns the whole call"
+    assert by_agent["Agent1"]["last_tool"].endswith("2.5KB total)"), "the cut preview still carries the length"
+    assert by_agent["Agent2"]["last_tool_full"] is None, "a seat that was just seen keeps its preview"
+
+
+def test_the_chairs_digest_shows_the_whole_call_to_a_still_silent_seat():
+    command = "pytest -x " + "t" * 2500
+    rows = [
+        {
+            "agent": "Agent1",
+            "tool_name": "bash",
+            "last_event": "tool_execution_start",
+            "compacting": False,
+            "idle": 1210.0,
+            "elapsed": 1210.0,
+            "events": 4,
+            "last_tool": "pytest -x tt … tt (2.5KB total)",
+            "last_tool_full": command,
+            "nudges": 0,
+        },
+    ]
+    prompt = Brief(mode="review", project="/proj").watchdog(rows)
+    assert command in prompt, "the whole call is what the chair reads"
+
+
 def test_the_chairs_digest_shows_the_already_interrupted_seat():
     rows = [
         {

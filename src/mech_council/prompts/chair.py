@@ -58,8 +58,9 @@ WATCHDOG = """\
 
 Some seats have work in flight. For each one below you get how long it has been running,
 how long since its last event, how many events it has produced, the type of its last
-event, a preview of its last tool call, and how many times it has already been
-interrupted this session.
+event, a preview of its last tool call — a cut command carries its full length, and a
+seat still silent since your last pass is shown the whole call — and how many times
+it has already been interrupted this session.
 
 A seat marked `compacting` is summarizing its own context to fit the model's window.
 Nothing else is in flight while it does that: the silence is the summarization request
@@ -76,7 +77,8 @@ re-reads the project.
 Nudge a seat stuck in its current turn — a hung tool, a silent run, the same call
 repeating. Restart a seat whose context is the problem: one that is stuck again after
 an interruption, or one confidently repeating an approach a fresh look would drop.
-Be conservative: long tool output is legitimate, a big test run is legitimate.
+Be conservative: long tool output is legitimate, a big test run is legitimate, and a
+large command is one the seat wrote, not evidence it is stuck.
 **If unsure, keep.**
 
 Echo each seat's ID exactly as given (`AgentN`) and answer with one decision per seat.

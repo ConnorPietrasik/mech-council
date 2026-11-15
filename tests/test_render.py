@@ -654,11 +654,19 @@ def test_a_preview_names_the_argument_that_matters_relative_to_the_project():
 
 
 def test_a_long_preview_keeps_both_ends_because_the_tail_is_the_part_that_bites():
-    command = "npm test " + "x" * 400
+    command = "npm test " + "x" * 2000
     shown = preview.preview({"command": command}, project="", tool_name="bash", limit=60)
-    assert shown.startswith("npm test xxxx"), "the head still says what was run"
-    assert shown.endswith("xxxx") and "…" in shown, "the tail survives, so a long target is still readable"
-    assert len(shown) <= 60
+    base, sep, marker = shown.rpartition(" (")
+    assert sep, "a cut preview says it is cut"
+    assert base.startswith("npm test xxxx"), "the head still says what was run"
+    assert base.endswith("xxxx") and "…" in base, "the tail survives, so a long target is still readable"
+    assert len(base) <= 60
+    assert marker == "2.0KB total)", "the cut command carries its full length, so a long test is legible at a glance"
+
+
+def test_a_preview_without_a_limit_is_the_whole_call():
+    command = "npm test " + "x" * 2000
+    assert preview.preview({"command": command}, project="", tool_name="bash", limit=None) == command
 
 
 # --------------------------------------------------------------------------- the note ledger

@@ -248,17 +248,22 @@ class Lanes:
             activity = getattr(getattr(member, "rpc", None), "activity", None)
             if activity is None:
                 continue
+            age = activity.age()
+            # the chair has had a pass with the preview already: a seat still silent a whole pass later gets the whole call
+            stuck = self.council.watchdog_sec > 0 and not activity.compacting and age >= 2 * self.council.watchdog_sec
+            args = dict(project=self.council.project, tool_name=activity.last_tool)
             rows.append(
                 {
                     "agent": label,
                     "file_base": file_base,
                     "elapsed": round(time.monotonic() - activity.started, 1),
-                    "idle": round(activity.age(), 1),
+                    "idle": round(age, 1),
                     "events": activity.events,
                     "tool_name": activity.last_tool,
                     "last_event": activity.last_event_name,
                     "compacting": activity.compacting,
-                    "last_tool": preview.preview(activity.last_tool_args, project=self.council.project, tool_name=activity.last_tool),
+                    "last_tool": preview.preview(activity.last_tool_args, **args),
+                    "last_tool_full": preview.preview(activity.last_tool_args, limit=None, **args) if stuck else None,
                     "nudges": self.nudges.get(file_base, 0),
                 }
             )

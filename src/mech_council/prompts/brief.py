@@ -76,6 +76,6 @@ def render_digest(rows: list[dict]) -> str:
             f"- {row['agent']}: {row.get('tool_name') or 'no tool call yet'} (last event: {row.get('last_event') or 'none'}) · "
             f"{row['idle']:.0f}s since the last event · {row['elapsed']:.0f}s in this ask · "
             f"{row['events']} event(s){nudged}\n"
-            f"    args: {row['last_tool'] or '(none)'}"
+            f"    args: {row.get('last_tool_full') or row['last_tool'] or '(none)'}"
         )
     return "\n".join(lines)
