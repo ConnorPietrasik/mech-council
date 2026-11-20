@@ -88,6 +88,7 @@ positional arguments:
   init               write the starter user council.toml — it convenes no council; `mech-council init --help`
   list               list the councils the config offers, in config order; `mech-council list --help`
   doctor             check what a run needs — config, pi, namespaces, the runs root; `mech-council doctor --help`
+  prune              delete old runs from the runs root; `mech-council prune --help`
 
 flags:
   -p, --project <path>     project directory (default: the invoking cwd)
@@ -349,6 +350,10 @@ def main(argv: list[str] | None = None) -> int:
         from . import doctor
 
         return doctor.main(argv[1:])
+    if argv[:1] == ["prune"]:
+        from . import prune as prune_mod
+
+        return prune_mod.main(argv[1:])
     from . import startup
 
     try:

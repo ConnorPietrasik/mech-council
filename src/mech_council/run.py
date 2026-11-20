@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import json
 import os
+import shutil
 import signal
 import sys
 import time
@@ -345,8 +346,33 @@ async def orchestrate(launch, sandbox) -> int:
             console.say(f"outcome: {outcome}")
         if report:
             owed(console, "the report's console copy", _print_report, markdown_text)
+        _clear_sandbox(sandbox)
         brake.disarm()
     return 128 + brake.first if brake.first else (EXIT_OK if outcome in RESULTS and report else EXIT_ABORT)
+
+
+def _clear_sandbox(sandbox) -> None:
+    """What the run's sandbox leaves behind, gone: the tmpfs unmounted and its mount point deleted, or the
+    in-place scratch slots removed. A run that never reaches this — SIGKILL, a crash — leaves it for
+    `mech-council prune`."""
+    if not sandbox.sandbox_dir:
+        return
+    if not sandbox.in_place:
+        from .sandbox import mount
+
+        # the per-seat overlays sit on the tmpfs: they come off first, or the tmpfs is busy
+        for file_base in sandbox.members:
+            with contextlib.suppress(mount.MountError):
+                mount.umount2(sandbox.view(file_base))
+        if mount.is_mounted(sandbox.sandbox_dir):
+            with contextlib.suppress(mount.MountError):
+                mount.umount2(sandbox.sandbox_dir)
+            if mount.is_mounted(sandbox.sandbox_dir):
+                return  # the tmpfs still holds the mount point: its contents are not ours to delete
+    with contextlib.suppress(OSError):
+        shutil.rmtree(sandbox.sandbox_dir)
+    with contextlib.suppress(OSError):
+        os.rmdir(os.path.dirname(sandbox.sandbox_dir))
 
 
 def _docket(council: Council) -> Docket:

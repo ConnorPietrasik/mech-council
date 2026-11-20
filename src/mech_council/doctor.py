@@ -208,6 +208,8 @@ def _unshare_probe() -> tuple[bool, str]:
 
 
 def _runs_root(project: str) -> list[str]:
+    from . import prune
+
     try:
         runs_dir = cli.runs_root_from_env(dict(os.environ))
     except cli.ConfigError as failure:
@@ -215,6 +217,9 @@ def _runs_root(project: str) -> list[str]:
     if cli.is_within(runs_dir, project):
         return [FAIL + f"runs root: {runs_dir} is inside the project — a run would refuse (point COUNCIL_RUNS_DIR elsewhere)"]
     if os.path.isdir(runs_dir):
+        count = prune.run_count(runs_dir)
+        if count:
+            return [OK + f"runs root: {runs_dir} — {count} run(s) · `mech-council prune` clears the old ones"]
         return [OK + f"runs root: {runs_dir}"]
     holder = runs_dir
     while holder and not os.path.isdir(holder):

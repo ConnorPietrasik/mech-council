@@ -48,15 +48,6 @@ def test_an_in_place_member_writes_where_its_peers_can_see_it(cli, project):
     assert result.manifest["write_journal"] == [], "the write is real, and the run still journaled nothing"
 
 
-def test_the_scratch_of_each_seat_is_its_own_directory_under_the_run(cli, project):
-    result = cli(["review", "--in-place"], cwd=project, env=runs_env(project), timeout=150)
-    assert result.returncode == 0, result.console
-    slots = os.path.join(os.path.dirname(result.run_dir), "sandbox", os.path.basename(result.run_dir))
-    assert sorted(os.listdir(slots)) == sorted(result.manifest["members"]), "one slot per member, chair included"
-    for seat in result.manifest["members"]:
-        assert os.path.isdir(os.path.join(slots, seat, "scratch")), f"{seat} has no scratch"
-
-
 # ------------------------------------------------------- the two things in place teaches
 
 

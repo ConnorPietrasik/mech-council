@@ -28,6 +28,35 @@ def _plain_ground(name: str) -> str:
     return os.path.realpath(path)
 
 
+#: A fixture ground this old is a leftover of a killed session or a failed teardown, never a live test's: the suite runs in seconds.
+STALE_FIXTURE_S = 3600
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _stale_fixture_sweep():
+    _sweep_stale_fixtures()
+    yield
+
+
+def _sweep_stale_fixtures() -> None:
+    """The fixture grounds a killed session or a failed teardown left behind, at session start."""
+    try:
+        entries = os.listdir(FIXTURE_ROOT)
+    except OSError:
+        return
+    now = time.time()
+    for name in entries:
+        if not name.startswith("council-"):
+            continue
+        path = os.path.join(FIXTURE_ROOT, name)
+        try:
+            if now - os.stat(path).st_mtime <= STALE_FIXTURE_S:
+                continue
+        except OSError:
+            continue
+        _rmtree(path)
+
+
 @pytest.fixture
 def ground(tmp_path_factory):
     """A fresh directory outside any project, removed afterwards."""
@@ -39,7 +68,9 @@ def ground(tmp_path_factory):
 def _rmtree(path: str) -> None:
     for root, dirs, files in os.walk(path, topdown=False):
         for name in dirs:
-            _try(os.rmdir, os.path.join(root, name))
+            child = os.path.join(root, name)
+            # os.walk puts a link to a directory under dirs, where rmdir would fail
+            _try(os.unlink if os.path.islink(child) else os.rmdir, child)
         for name in files:
             _try(os.unlink, os.path.join(root, name))
     _try(os.rmdir, path)

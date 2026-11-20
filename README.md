@@ -48,7 +48,8 @@ mech-council plan
 
 `mech-council list` shows the councils the config offers — roster, goal, the knobs that
 differ from the defaults, and which file each comes from. `mech-council doctor` checks what
-a run needs: the config, pi, the namespaces the sandbox stands on, and the runs root.
+a run needs: the config, pi, the namespaces the sandbox stands on, and the runs root — how
+many runs it holds. `mech-council prune` deletes the runs the root no longer needs.
 
 Prefer a council of your own? Put the smallest one in `<project>/council.toml` — two seats and a
 chair; `provider` and `model` are optional, and without them a seat takes whatever pi is configured
@@ -202,7 +203,14 @@ debugging:
 | `agents/` | Per-member stderr, and the verbatim transcripts at `full`. |
 
 The run directory is `$COUNCIL_RUNS_DIR`, else `$XDG_CACHE_HOME/council/runs`, else
-`~/.cache/council/runs`; each run is a `<timestamp>-<project>` directory inside it.
+`~/.cache/council/runs`; each run is a `<timestamp>-<project>` directory inside it. The root
+keeps every run, so it grows: `mech-council prune` removes the old ones — by default it keeps
+the newest 3, `--keep N` changes the count, `--older-than N` adds an age bound in days, and
+`--dry-run` prints the deletion without making it. A sandbox slot whose run is already gone —
+a setup that died, a removal that failed halfway — is an orphan, and goes too. A run whose
+orchestrator is still alive is skipped, when its `run.json` names the pid (from `summary`
+verbosity up — a quiet run writes no manifest, and its newness under `--keep` is the only
+guard); nothing that is not a run directory is ever touched.
 
 ### `--output`: the report somewhere else
 
