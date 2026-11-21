@@ -18,7 +18,7 @@ class SetupFailure(Exception):
 
 
 def setup_member_namespace(*, project: str, runs_dir: str, slot_dir: str, mask_tmp: bool | None = None) -> int:
-    """`mask_tmp=None` means: mask host `/tmp` only when it holds neither `<project>` nor `<runs_dir>`."""
+    """`mask_tmp=None` means: replace host `/tmp` with the member's scratch only when it holds neither `<project>` nor `<runs_dir>`."""
     view = f"{slot_dir}/view"
     scratch = f"{slot_dir}/scratch"
     step = "unshare(CLONE_NEWNS)"
@@ -35,9 +35,11 @@ def setup_member_namespace(*, project: str, runs_dir: str, slot_dir: str, mask_t
             m.tmpfs(path, size_mib=m.MASK_MIB, read_only=read_only)
         if mask_tmp is None:
             mask_tmp = not (_under(project, "/tmp") or _under(runs_dir, "/tmp"))
-        step = "mask /tmp"
         if mask_tmp:
-            m.tmpfs("/tmp", size_mib=m.MASK_MIB)
+            # the member's scratch, not a fresh 1 MiB tmpfs: /tmp keeps scratch's full size, and the journal already skips it.
+            # The path must resolve through the project: the runs-root mask above has hidden scratch's own path.
+            step = f"mount --bind {project}/{SCRATCH_NAME} /tmp"
+            m.rbind(f"{project}/{SCRATCH_NAME}", "/tmp")
         step = f"chdir {project}"
         os.chdir(project)  # so cwd is not masked
     except m.MountError as failure:

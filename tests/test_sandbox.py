@@ -273,7 +273,7 @@ PROBE(runs=os.listdir(runs),
 
 
 def test_tmp_is_masked_when_it_holds_neither_the_project_nor_the_runs_root(tree):
-    """The mask's first arm: host `/tmp` is gone and the member's is a private 1 MiB tmpfs."""
+    """The mask's first arm: host `/tmp` is gone, and the member's `/tmp` is its scratch — writable, the same tree as `$TMPDIR`."""
     marker = os.path.join("/tmp", f"council-host-marker-{os.getpid()}")
     with open(marker, "w", encoding="utf-8") as handle:
         handle.write("host")
@@ -286,14 +286,16 @@ def test_tmp_is_masked_when_it_holds_neither_the_project_nor_the_runs_root(tree)
                     tree,
                     "seat1-a",
                     probe(f"""
+with open(os.path.join('/tmp', 'via-tmp'), 'w') as handle:
+    handle.write('x')
 PROBE(hidden=not os.path.exists({marker!r}),
-      private=os.path.exists({marker!r}) is False and os.access('/tmp', os.W_OK))
+      same_as_tmpdir=os.path.exists(os.path.join(os.environ['TMPDIR'], 'via-tmp')))
 """),
                 )
             )
 
         [row] = run_sandboxed(tree, plan)
-        assert row["hidden"] and row["private"], row
+        assert row["hidden"] and row["same_as_tmpdir"], row
     finally:
         os.unlink(marker)
 
