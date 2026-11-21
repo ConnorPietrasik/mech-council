@@ -128,6 +128,7 @@ def _knobs(council: config_mod.Council) -> dict[str, Any]:
         "commit": council.commit,
         "chair_timeout_sec": council.chair_timeout_sec,
         "verbosity": cli.VERBOSITY_LEVELS[council.verbosity],
+        "report_format": council.report_format,
         "pi_cli": council.pi_cli or None,
         "sandbox_mib": council.sandbox_mib,
         "in_place": council.in_place,

@@ -4,9 +4,81 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 
 from .conftest import FAKE_PI, write_project_config
+
+#: a convenable fix council over the review crew
+FIX_CONFIG = f"""\
+[defaults]
+pi_cli = "{FAKE_PI}"
+
+[councils.review]
+mode = "review"
+goal = "Is this right?"
+
+[councils.review.chair]
+name = "Chair"
+
+[[councils.review.agents]]
+name = "Metic"
+
+[[councils.review.agents]]
+name = "Senior"
+
+[councils.fixit]
+mode = "fix"
+review = "review"
+
+[councils.fixit.chair]
+name = "Chair"
+
+[[councils.fixit.agents]]
+name = "Forge"
+"""
+
+#: a convenable implement council naming a planner, and no fix council
+IMPLEMENT_CONFIG = f"""\
+[defaults]
+pi_cli = "{FAKE_PI}"
+
+[councils.planners]
+mode = "plan"
+goal = "Plan the build"
+
+[councils.planners.chair]
+name = "Chair"
+
+[[councils.planners.agents]]
+name = "P1"
+
+[[councils.planners.agents]]
+name = "P2"
+
+[councils.build]
+mode = "implement"
+goal = "Build it"
+planner = "planners"
+
+[councils.build.chair]
+name = "Chair"
+
+[[councils.build.agents]]
+name = "Forge"
+"""
+
+
+def _init_repo(path: str) -> None:
+    """A clean baseline in the project's own repo."""
+    subprocess.run(["git", "init", "-q"], cwd=path, check=True, capture_output=True)
+    subprocess.run(["git", "add", "-A"], cwd=path, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"],
+        cwd=path,
+        check=True,
+        capture_output=True,
+    )
 
 
 def test_doctor_passes_on_a_working_host(cli, project):
@@ -174,6 +246,73 @@ name = "B"
     assert "a run would refuse here" not in result.stdout
 
 
+def test_doctor_fails_when_git_is_missing_and_a_fix_council_is_offered(cli, project, ground):
+    """A fix run commits each verified finding, so without git it would refuse: doctor says so."""
+    write_project_config(project, FIX_CONFIG)
+    empty = os.path.join(ground, "empty-bin")
+    os.makedirs(empty, exist_ok=True)
+    result = cli(["doctor"], cwd=project, env={"PATH": empty})
+    assert result.returncode == 1, result.console
+    assert "fail: git: not reachable" in result.stdout
+    assert "a fix run would refuse here" in result.stdout
+
+
+def test_doctor_fails_when_the_project_is_not_a_git_repo_and_a_fix_council_is_offered(cli, tmp_path):
+    bare = os.path.join(str(tmp_path), "proj")
+    os.makedirs(bare)
+    write_project_config(bare, FIX_CONFIG)
+    result = cli(["doctor"], cwd=bare)
+    assert result.returncode == 1, result.console
+    assert "fail: git:" in result.stdout
+    assert "not a git repo" in result.stdout
+
+
+def test_doctor_fails_when_the_project_is_not_a_git_repo_even_if_the_fix_council_does_not_commit(cli, tmp_path):
+    """commit = false still needs the repo: a blocked finding rolls back to its pre-tree, which is a git fact."""
+    bare = os.path.join(str(tmp_path), "proj")
+    os.makedirs(bare)
+    write_project_config(bare, FIX_CONFIG.replace('mode = "fix"', 'mode = "fix"\ncommit = false'))
+    result = cli(["doctor"], cwd=bare)
+    assert result.returncode == 1, result.console
+    assert "fail: git:" in result.stdout
+    assert "not a git repo" in result.stdout
+
+
+def test_doctor_notes_git_for_an_implement_council_without_failing(cli, project, ground):
+    """An implement run without git proceeds with a weaker diff: a note, not a fail."""
+    write_project_config(project, IMPLEMENT_CONFIG)
+    empty = os.path.join(ground, "empty-bin")
+    os.makedirs(empty, exist_ok=True)
+    result = cli(["doctor"], cwd=project, env={"PATH": empty})
+    assert result.returncode == 0, result.console
+    assert "note: git: not reachable" in result.stdout
+    assert "fail: git" not in result.stdout
+
+
+def test_doctor_reports_the_branch_of_a_git_project(cli, project):
+    write_project_config(project, FIX_CONFIG)
+    _init_repo(project)
+    result = cli(["doctor"], cwd=project)
+    assert result.returncode == 0, result.console
+    assert "ok:   git: on branch" in result.stdout
+    doc = json.loads(cli(["doctor", "--json"], cwd=project).stdout)
+    git = _first(doc, "git")
+    assert git["status"] == "ok"
+    assert git["repo"] is True
+    assert git["dirty"] is False
+
+
+def test_doctor_notes_a_dirty_tree_when_a_build_council_is_offered(cli, project):
+    write_project_config(project, FIX_CONFIG)
+    _init_repo(project)
+    with open(os.path.join(project, "dirty.txt"), "w", encoding="utf-8") as handle:
+        handle.write("x\n")
+    result = cli(["doctor"], cwd=project)
+    assert result.returncode == 0, result.console
+    assert "ok:   git: on branch" in result.stdout
+    assert "note: git: the tree is dirty" in result.stdout
+
+
 def test_doctor_notes_a_missing_config_without_failing(cli, ground, child_env):
     bare = os.path.join(ground, "bare")
     os.makedirs(bare, exist_ok=True)
@@ -220,6 +359,8 @@ def test_doctor_json_reports_the_checks(cli, project):
     assert pi["pi_cli"] == FAKE_PI
     assert pi["stated"] is True
     assert _first(doc, "run_import")["status"] == "ok"
+    # no build council convenes, so the run needs no git and no git check is owed
+    assert "git" not in [check["check"] for check in doc["checks"]]
     if sys.platform == "linux":
         assert _first(doc, "namespaces")["status"] == "ok"
     assert _first(doc, "runs_root")["status"] == "ok"

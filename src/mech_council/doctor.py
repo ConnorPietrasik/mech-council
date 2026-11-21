@@ -27,10 +27,10 @@ PREFIX = {"ok": OK, "note": NOTE, "fail": FAIL}
 HELP = """\
 usage: mech-council doctor [flags]
 
-Check what a run needs on this host: fork, the config, pi, the auto providers, the run's own
-import, the namespaces the sandbox stands on, and the runs root. No council is convened and no
-prompt is spent: pi is probed with `--version`, an auto provider with its limit report, the
-namespaces in a throwaway child.
+Check what a run needs on this host: fork, the config, pi, the auto providers, the git a build
+run stands on, the run's own import, the namespaces the sandbox stands on, and the runs root. No
+council is convened and no prompt is spent: pi is probed with `--version`, an auto provider with
+its limit report, the namespaces in a throwaway child.
 
 flags:
   -p, --project <path>   project directory (default: the invoking cwd)
@@ -109,6 +109,7 @@ def _checks(project: str, parsed: cli.InspectArgs) -> list[Check]:
             checks.extend(_config(loaded, shape))
     checks.extend(_pi(loaded, shape, project))
     checks.extend(_providers(loaded, shape))
+    checks.extend(_git(shape, project))
     checks.extend(_run_import())
     checks.extend(_namespaces())
     checks.extend(_runs_root(project))
@@ -216,6 +217,59 @@ def _providers(loaded: config_mod.ConfigFile | None, shape: list[tuple[str, conf
         else:
             line = f"provider {name!r} (auto): takes {limit} request(s) at once"
             checks.append(Check("provider", "ok", line, {"provider": name, "limit": limit}))
+    return checks
+
+
+def _git(shape: list[tuple[str, config_mod.Council | None, str | None]], project: str) -> list[Check]:
+    """The git a build council stands on: a fix run needs git and a repo, an implement run notes their absence."""
+    from . import startup
+
+    fixers: list[config_mod.Council] = []
+    build_council = False
+    for _name, council, _refusal in shape:
+        if council is None:
+            continue
+        if council.mode == "fix":
+            fixers.append(council)
+            build_council = True
+        elif council.mode == "implement":
+            build_council = True
+    if not build_council:
+        return []
+    state = startup.git_state(project)
+    if state is None:
+        if fixers:
+            return [Check("git", "fail", "git: not reachable — a fix run would refuse here", {"reachable": False})]
+        return [Check("git", "note", "git: not reachable — an implement run's diff reads the tree directly", {"reachable": False})]
+    if not state["inside"]:
+        if fixers:
+            reason = (
+                "a fix run commits each verified finding"
+                if any(council.commit for council in fixers)
+                else "a fix run rolls a blocked finding back to its pre-tree"
+            )
+            return [
+                Check(
+                    "git",
+                    "fail",
+                    f"git: {project} is not a git repo — {reason}, so it needs one",
+                    {"reachable": True, "repo": False},
+                )
+            ]
+        return [
+            Check(
+                "git",
+                "note",
+                f"git: {project} is not a git repo — an implement run's diff reads the tree directly",
+                {"reachable": True, "repo": False},
+            )
+        ]
+    extra: dict[str, Any] = {"reachable": True, "repo": True, "branch": state["branch"]}
+    if state["dirty"] is not None:
+        extra["dirty"] = state["dirty"]
+    checks = [Check("git", "ok", f"git: on branch {state['branch']!r}", extra)]
+    if state["dirty"]:
+        checks.append(Check("git", "note", "git: the tree is dirty — a build run would refuse without --dirty", {"dirty": True}))
     return checks
 
 

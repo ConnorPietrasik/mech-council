@@ -191,7 +191,7 @@ def confirm_overwrite(launch: Launch) -> list[str]:
     return [note]
 
 
-def _git_state(project: str) -> dict | None:
+def git_state(project: str) -> dict | None:
     """The project's git tree for a build run's preflight: None when git is not reachable,
     `inside` false when the project is no repo, else the branch and the dirt."""
     import subprocess
@@ -240,7 +240,7 @@ def _tree_state_notes(council: config_mod.Council, args: cli.Args, state: dict, 
 def _implement_notes(council: config_mod.Council, args: cli.Args) -> list[str]:
     """What an implement run owes the human before the first edit: the tree's state and the no-commit line."""
     notes = ["an implement run never commits: when it is done, review the diff before you do"]
-    state = _git_state(council.project)
+    state = git_state(council.project)
     if state is None:
         notes.append("git is not reachable: the stage diffs and the report's diffstat read the tree directly")
         return notes
@@ -262,12 +262,13 @@ def _fix_notes(council: config_mod.Council, args: cli.Args) -> list[str]:
         if council.commit
         else "a fix run leaves its fixes uncommitted: a blocked finding is rolled back to its pre-tree"
     ]
-    state = _git_state(council.project)
+    state = git_state(council.project)
     if state is None:
         notes.append("git is not reachable: the run cannot take its pre-snapshots and will refuse before the first finding")
         return notes
     if not state["inside"]:
-        raise UsageError(f"{council.project} is not a git repo: a fix run commits each verified finding, so it needs one")
+        reason = "a fix run commits each verified finding" if council.commit else "a fix run rolls a blocked finding back to its pre-tree"
+        raise UsageError(f"{council.project} is not a git repo: {reason}, so it needs one")
     notes += _tree_state_notes(council, args, state, what="fix")
     return notes
 

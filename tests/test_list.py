@@ -27,6 +27,37 @@ def test_list_shows_every_council_with_its_effective_shape(cli, project):
     assert f"source: {project}/council.toml" in out
 
 
+def test_list_shows_a_stated_report_format(cli, project):
+    """A report format other than the built-in is a knob like the others: the text line and the
+    json record carry it, so a stated format is never hidden behind the default."""
+    write_project_config(
+        project,
+        f"""\
+[defaults]
+pi_cli = "{FAKE_PI}"
+
+[councils.review]
+mode = "review"
+goal = "Is this right?"
+report_format = "html"
+
+[councils.review.chair]
+name = "Chair"
+
+[[councils.review.agents]]
+name = "Metic"
+
+[[councils.review.agents]]
+name = "Senior"
+""",
+    )
+    result = cli(["list"], cwd=project)
+    assert result.returncode == 0, result.console
+    assert 'knobs: report_format = "html"' in result.stdout
+    doc = json.loads(cli(["list", "--json"], cwd=project).stdout)
+    assert _councils(doc)["review"]["knobs"]["report_format"] == "html"
+
+
 def test_list_shows_an_implement_councils_crew_knobs_and_builder_roles(cli, project):
     """The implement knobs differ from the defaults the way the others do: a build council lists
     its planner and reviewer, a stated fix budget, and a builder seat's non-default role."""

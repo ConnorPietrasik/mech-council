@@ -48,11 +48,12 @@ mech-council plan
 
 `mech-council list` shows the councils the config offers — roster, goal, the knobs that
 differ from the defaults, and which file each comes from. `mech-council doctor` checks what
-a run needs: the config, pi, the namespaces the sandbox stands on, and the runs root — how
-many runs it holds. `mech-council prune` deletes the runs the root no longer needs. Both
-`list` and `doctor` take `--json`: the same content, as one machine-readable document —
-every council with its seats, the effective knobs that differ from the built-in, and the
-refusal of a council that does not convene, or `ok` plus each check's status and facts.
+a run needs: the config, pi, the git a build run stands on, the namespaces the sandbox
+stands on, and the runs root — how many runs it holds. `mech-council prune` deletes the runs
+the root no longer needs. Both `list` and `doctor` take `--json`: the same content, as one
+machine-readable document — every council with its seats, the effective knobs that differ
+from the built-in, and the refusal of a council that does not convene, or `ok` plus each
+check's status and facts.
 
 Prefer a council of your own? Put the smallest one in `<project>/council.toml` — two seats and a
 chair; `provider` and `model` are optional, and without them a seat takes whatever pi is configured
