@@ -2,3 +2,6 @@
 # namespace harness, `testdata/toy-project` is what the slow smoke test reviews.
 recursive-include tests *.py
 recursive-include testdata *.py *.toml *.md
+
+# the typed marker: an sdist-built wheel keeps it only if the sdist does
+include src/mech_council/py.typed

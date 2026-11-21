@@ -28,7 +28,7 @@ Repository = "https://github.com/ConnorPietrasik/mech-council"
 Issues = "https://github.com/ConnorPietrasik/mech-council/issues"
 
 [project.optional-dependencies]
-test = ["pytest", "pytest-timeout", "pytest-xdist"]
+test = ["pytest==9.2.0", "pytest-timeout==2.4.0", "pytest-xdist==3.8.0"]
 dev = ["ruff==0.17.2", "mypy==2.4.0"]
 
 [project.scripts]
@@ -36,6 +36,9 @@ mech-council = "mech_council.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+mech_council = ["py.typed"]
 
 # Single-sourced: `--version` reads the same attribute.
 [tool.setuptools.dynamic]

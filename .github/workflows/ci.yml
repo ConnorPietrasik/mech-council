@@ -81,6 +81,15 @@ jobs:
           .venv/bin/pip install -q build twine
           .venv/bin/python -m build --outdir dist
           .venv/bin/twine check dist/*
+          # the typed marker in the wheel, the package-data claim checked
+          .venv/bin/python - <<'PY'
+          import glob
+          import zipfile
+
+          wheel = glob.glob("dist/*.whl")[0]
+          names = zipfile.ZipFile(wheel).namelist()
+          assert "mech_council/py.typed" in names, f"py.typed missing from {wheel}"
+          PY
       - name: The suite runs from an unpacked sdist
         run: |
           # MANIFEST.in's claim, checked. Its own venv, so a stray path in the checkout cannot

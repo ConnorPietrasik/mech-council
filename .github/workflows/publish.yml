@@ -1,13 +1,9 @@
-# One-time setup for trusted publishing, both sides:
-#   1. PyPI, Account -> Publishing -> add a GitHub Actions publisher: owner `ConnorPietrasik`,
-#      repository `mech-council`, workflow `publish.yml`, environment `pypi`, and the project
-#      name spelled exactly as pyproject spells it. The project does not exist yet, so add it
-#      as a *pending* publisher: it reserves no name and expires on a TTL, so register it and
-#      tag in the same sitting. The first upload creates the project. No API token lives here —
-#      the job's OIDC token is the credential (`id-token: write` below).
-#   2. This repository -> Settings -> Environments -> `pypi`. The name has to match both the
-#      job's `environment` below and the field given to PyPI, or the token's claims disagree and
-#      PyPI answers `invalid-publisher`. Required reviewers are optional.
+# Trusted publishing is registered on both sides: on PyPI, the GitHub Actions publisher for
+# owner `ConnorPietrasik`, repository `mech-council`, workflow `publish.yml`, environment
+# `pypi`, project name as pyproject spells it; on this repository, the environment `pypi`.
+# No API token lives here — the job's OIDC token is the credential (`id-token: write` below) —
+# and PyPI answers `invalid-publisher` if the environment name here and the one given to PyPI
+# disagree.
 #
 #   git tag v1.2.3 && git push origin v1.2.3
 
