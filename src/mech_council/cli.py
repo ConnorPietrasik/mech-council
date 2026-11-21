@@ -212,32 +212,39 @@ def _record_override(obj: object, attr: str, value: object, flag: Flag, notes: l
 
 @dataclass(frozen=True)
 class InspectArgs:
-    """What `-p`/`-c` give the inspect subcommands; `help` is the caller's to print as its own text."""
+    """The inspect subcommands' parsed flags; `help` is the caller's to print as its own text."""
 
     project: str | None
     config: str | None
     help: bool = False
+    json: bool = False
 
 
 def parse_inspect_flags(argv: list[str], what: str) -> InspectArgs:
-    """The flags `list` and `doctor` share: `-p/--project` and `-c/--config`, the last one winning."""
+    """The flags `list` and `doctor` share: `-p/--project`, `-c/--config` (the last one wins) and `--json`."""
     project: str | None = None
     config: str | None = None
+    json_out = False
     i = 0
     while i < len(argv):
         token = argv[i]
         i += 1
         if token in ("-h", "--help"):
-            return InspectArgs(project, config, help=True)
+            return InspectArgs(project, config, help=True, json=json_out)
         name, inline = token, None
         if token.startswith("--") and "=" in token:
             name, inline = token.split("=", 1)
+        if name == "--json":
+            if inline is not None:
+                raise UsageError("--json is a flag: it does not take a value")
+            json_out = True
+            continue
         if name not in ("-p", "--project", "-c", "--config"):
             if not token.startswith("-"):
-                raise UsageError(f"{what} accepts no positionals: {token!r} (it takes only -p/--project and -c/--config)")
-            hint = suggest.suggest(name.lstrip("-"), ["project", "config", "help"])
+                raise UsageError(f"{what} accepts no positionals: {token!r} (it takes only -p/--project, -c/--config and --json)")
+            hint = suggest.suggest(name.lstrip("-"), ["project", "config", "json", "help"])
             extra = f" (did you mean {hint}?)" if hint else ""
-            raise UsageError(f"unknown flag {name!r} for {what}: it takes only -p/--project and -c/--config{extra}")
+            raise UsageError(f"unknown flag {name!r} for {what}: it takes only -p/--project, -c/--config and --json{extra}")
         if inline is None:
             if i >= len(argv):
                 raise UsageError(f"{name} wants a value")
@@ -247,7 +254,7 @@ def parse_inspect_flags(argv: list[str], what: str) -> InspectArgs:
             project = inline
         else:
             config = inline
-    return InspectArgs(project, config)
+    return InspectArgs(project, config, json=json_out)
 
 
 def fail(message: str) -> int:

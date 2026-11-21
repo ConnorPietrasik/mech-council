@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 
@@ -196,6 +197,70 @@ def test_doctor_notes_a_nested_council(cli, project):
     result = cli(["doctor"], cwd=project, env={"COUNCIL_RUN_DIR": "a-run"}, scrub=False)
     assert result.returncode == 0, result.console
     assert "refusing to start a nested council" in result.stdout
+
+
+def _first(doc: dict, name: str) -> dict:
+    """The primary check of a name: the first one, a check's notes follow it."""
+    return next(check for check in doc["checks"] if check["check"] == name)
+
+
+def test_doctor_json_reports_the_checks(cli, project):
+    result = cli(["doctor", "--json"], cwd=project)
+    assert result.returncode == 0, result.console
+    doc = json.loads(result.stdout)
+    assert doc["ok"] is True
+    assert _first(doc, "fork")["status"] == "ok"
+    config = _first(doc, "config")
+    assert config["status"] == "ok"
+    assert config["councils"] == ["review", "plan"]
+    assert os.path.join(project, "council.toml") in config["where"]
+    pi = _first(doc, "pi")
+    assert pi["status"] == "ok"
+    assert pi["version"] == "fake-pi 0.0"
+    assert pi["pi_cli"] == FAKE_PI
+    assert pi["stated"] is True
+    assert _first(doc, "run_import")["status"] == "ok"
+    if sys.platform == "linux":
+        assert _first(doc, "namespaces")["status"] == "ok"
+    assert _first(doc, "runs_root")["status"] == "ok"
+    assert all(check["status"] in ("ok", "note", "fail") for check in doc["checks"])
+
+
+def test_doctor_json_reports_the_failing_check(cli, project, ground):
+    write_project_config(
+        project,
+        """\
+[councils.review]
+mode = "review"
+
+[councils.review.chair]
+name = "Chair"
+
+[[councils.review.agents]]
+name = "A"
+
+[[councils.review.agents]]
+name = "B"
+""",
+    )
+    empty = os.path.join(ground, "empty-bin")
+    os.makedirs(empty, exist_ok=True)
+    result = cli(["doctor", "--json"], cwd=project, env={"PATH": empty})
+    assert result.returncode == 1
+    doc = json.loads(result.stdout)
+    assert doc["ok"] is False
+    failed = [check["check"] for check in doc["checks"] if check["status"] == "fail"]
+    assert failed == ["pi"]
+
+
+def test_doctor_json_flag_forms(cli, project):
+    assert cli(["doctor", "--json"], cwd=project).returncode == 0
+    result = cli(["doctor", "--json", "3"], cwd=project)
+    assert result.returncode == 2
+    assert "accepts no positionals" in result.stderr
+    result = cli(["doctor", "--json=true"], cwd=project)
+    assert result.returncode == 2
+    assert "does not take a value" in result.stderr
 
 
 def test_doctor_help_and_unknown_flag(cli, ground):

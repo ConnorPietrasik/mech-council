@@ -1,10 +1,17 @@
-"""`mech-council doctor`: what a run needs on this host. Pi is probed with `--version`, the `auto`
-providers with their own limit report; no council is convened and no prompt is spent."""
+"""`mech-council doctor`: what a run needs on this host, checked without convening a council.
+
+The text output is one line per check; `--json` is the same checks as one machine-readable
+document, `ok` false when any check failed. Pi is probed with `--version`, the `auto`
+providers with their own limit report; no council is convened and no prompt is spent.
+"""
 
 from __future__ import annotations
 
+import json
 import os
 import sys
+from dataclasses import dataclass, field
+from typing import Any
 
 from . import cli, probe
 from . import config as config_mod
@@ -12,6 +19,9 @@ from . import config as config_mod
 OK = "ok:   "
 NOTE = "note: "
 FAIL = "fail: "
+
+#: status → the text line's prefix
+PREFIX = {"ok": OK, "note": NOTE, "fail": FAIL}
 
 
 HELP = """\
@@ -25,10 +35,25 @@ namespaces in a throwaway child.
 flags:
   -p, --project <path>   project directory (default: the invoking cwd)
   -c, --config <file>    the only council.toml to read
+      --json             one JSON document instead of the text lines: `ok` is false when any
+                         check failed, and each check carries its status, its line and its facts
   -h, --help             show this help and exit
 
 exit: 0 when nothing failed, 1 when a check failed
 """
+
+
+@dataclass
+class Check:
+    """One check's outcome: what the text prints, and the facts a program reads back."""
+
+    name: str
+    status: str  # ok | note | fail
+    line: str = ""
+    extra: dict[str, Any] = field(default_factory=dict)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"check": self.name, "status": self.status, "line": self.line, **self.extra}
 
 
 def main(argv: list[str]) -> int:
@@ -42,48 +67,54 @@ def main(argv: list[str]) -> int:
     try:
         project = cli.resolve_project(parsed.project)
         if not os.path.isdir(project):
-            raise cli.UsageError(f"--project is not a directory: {parsed.project}")
+            raise cli.UsageError(f"--project is not a directory: {parsed.project!r}")
         if parsed.config and not os.path.isfile(parsed.config):
-            raise cli.UsageError(f"--config is not a file: {parsed.config}")
+            raise cli.UsageError(f"--config is not a file: {parsed.config!r}")
     except cli.UsageError as failure:
         return cli.fail(str(failure))
-    lines = _checks(project, parsed)
+    checks = _checks(project, parsed)
+    failed = any(check.status == "fail" for check in checks)
+    if parsed.json:
+        document = {"ok": not failed, "checks": [check.as_dict() for check in checks]}
+        sys.stdout.write(json.dumps(document, indent=2, ensure_ascii=False) + "\n")
+        return 1 if failed else 0
+    lines = [PREFIX[check.status] + check.line for check in checks]
     print("\n".join(lines))
-    if any(line.startswith(FAIL) for line in lines):
+    if failed:
         print("doctor: a run would refuse here (see the fail lines)")
         return 1
     print("doctor: everything a run needs is in place")
     return 0
 
 
-def _checks(project: str, parsed: cli.InspectArgs) -> list[str]:
+def _checks(project: str, parsed: cli.InspectArgs) -> list[Check]:
     environ = dict(os.environ)
-    lines: list[str] = []
+    checks: list[Check] = []
     if refusal := cli.no_fork_refusal():
-        lines.append(FAIL + refusal)
+        checks.append(Check("fork", "fail", refusal))
     else:
-        lines.append(OK + "fork")
+        checks.append(Check("fork", "ok", "fork"))
     loaded = None
     shape: list[tuple[str, config_mod.Council | None, str | None]] = []
     paths, project_layer = cli.config_candidates(parsed.config, project, environ)
     if not any(os.path.isfile(path) for path in paths):
-        lines.append(NOTE + "config: no council.toml to read — `mech-council init` writes the user starter")
+        checks.append(Check("config", "note", "config: no council.toml to read — `mech-council init` writes the user starter"))
     else:
         try:
             loaded = config_mod.load_layers(paths, project_layer=project_layer)
         except cli.ConfigError as failure:
-            lines.append(FAIL + f"config: {failure}")
+            checks.append(Check("config", "fail", f"config: {failure}"))
         else:
             shape = _convene_all(loaded, project)
-            lines.extend(_config(loaded, shape))
-    lines.extend(_pi(loaded, shape, project))
-    lines.extend(_providers(loaded, shape))
-    lines.extend(_run_import())
-    lines.extend(_namespaces())
-    lines.extend(_runs_root(project))
+            checks.extend(_config(loaded, shape))
+    checks.extend(_pi(loaded, shape, project))
+    checks.extend(_providers(loaded, shape))
+    checks.extend(_run_import())
+    checks.extend(_namespaces())
+    checks.extend(_runs_root(project))
     if nested := cli.check_nested_guard(False, environ):
-        lines.append(NOTE + nested)
-    return lines
+        checks.append(Check("nested", "note", nested))
+    return checks
 
 
 def _convene_all(loaded: config_mod.ConfigFile, project: str) -> list[tuple[str, config_mod.Council | None, str | None]]:
@@ -99,53 +130,68 @@ def _convene_all(loaded: config_mod.ConfigFile, project: str) -> list[tuple[str,
     return shape
 
 
-def _config(loaded: config_mod.ConfigFile, shape: list[tuple[str, config_mod.Council | None, str | None]]) -> list[str]:
+def _config(loaded: config_mod.ConfigFile, shape: list[tuple[str, config_mod.Council | None, str | None]]) -> list[Check]:
     names = loaded.names()
     templates = [name for name in loaded.councils if name.startswith(config_mod.TEMPLATE_PREFIX)]
     good = [name for name, council, _refusal in shape if council is not None]
-    out: list[str] = []
+    checks: list[Check] = []
     if good:
         line = f"config: {loaded.where} — {len(good)} convenable council(s): {', '.join(good)}"
         if templates:
             line += f" + {len(templates)} template(s)"
-        out.append(OK + line)
+        checks.append(
+            Check(
+                "config",
+                "ok",
+                line,
+                {
+                    "where": list(loaded.paths),
+                    "councils": good,
+                    "templates": templates,
+                    "not_convenable": {name: refusal for name, _council, refusal in shape if refusal is not None},
+                },
+            )
+        )
     else:
         reason = "every name is a template (extended, never convened)" if not names else "see the notes"
-        out.append(FAIL + f"config: {loaded.where} — no council convenes: {reason}")
-    out.extend(NOTE + refusal for _name, _council, refusal in shape if refusal is not None)
+        line = f"config: {loaded.where} — no council convenes: {reason}"
+        checks.append(Check("config", "fail", line, {"where": list(loaded.paths), "reason": reason}))
+    for name, _council, refusal in shape:
+        if refusal is not None:
+            checks.append(Check("config", "note", refusal, {"council": name}))
     if len(loaded.paths) > 1 and loaded.project_layer in loaded.paths:
-        out.append(NOTE + f"{loaded.project_layer} replaces any council of the same name in the other layer")
-    return out
+        line = f"{loaded.project_layer} replaces any council of the same name in the other layer"
+        checks.append(Check("config", "note", line, {"project_layer": loaded.project_layer}))
+    return checks
 
 
-def _pi(loaded: config_mod.ConfigFile | None, shape: list[tuple[str, config_mod.Council | None, str | None]], project: str) -> list[str]:
+def _pi(loaded: config_mod.ConfigFile | None, shape: list[tuple[str, config_mod.Council | None, str | None]], project: str) -> list[Check]:
     """The pis a run could probe: each distinct `pi_cli` the councils resolve to, plus `pi` on
     PATH when none is stated. A council that fails to convene is skipped — its run refuses first."""
-    checks: set[tuple[str | None, bool]] = set()
+    probes: set[tuple[str | None, bool]] = set()
     if loaded is not None:
         for name, council, _refusal in shape:
             if council is None:
                 continue
             by_layer = config_mod.stated_by(loaded, name, council.extends, "pi_cli")
-            checks.add((council.pi_cli or None, by_layer is not None and by_layer == loaded.project_layer))
-    if not checks:
-        checks = {(None, False)}
-    lines: list[str] = []
-    for value, stated in sorted(checks, key=lambda pair: (pair[0] is not None, pair[0] or "")):
+            probes.add((council.pi_cli or None, by_layer is not None and by_layer == loaded.project_layer))
+    if not probes:
+        probes = {(None, False)}
+    checks: list[Check] = []
+    for value, stated in sorted(probes, key=lambda pair: (pair[0] is not None, pair[0] or "")):
         try:
             pi_cli, version = config_mod.resolve_pi(value, project, from_project=stated)
         except cli.ConfigError as failure:
-            lines.append(FAIL + f"pi: {failure}")
+            checks.append(Check("pi", "fail", f"pi: {failure}"))
         else:
             shown = f" — pi_cli = {value!r}" if value else ""
-            lines.append(OK + f"pi {version} ({pi_cli}){shown}")
-    return lines
+            checks.append(
+                Check("pi", "ok", f"pi {version} ({pi_cli}){shown}", {"pi": pi_cli, "version": version, "pi_cli": value, "stated": stated})
+            )
+    return checks
 
 
-def _providers(
-    loaded: config_mod.ConfigFile | None,
-    shape: list[tuple[str, config_mod.Council | None, str | None]],
-) -> list[str]:
+def _providers(loaded: config_mod.ConfigFile | None, shape: list[tuple[str, config_mod.Council | None, str | None]]) -> list[Check]:
     """The `auto` providers a run would read, and whether they answer right now."""
     if loaded is None:
         return []
@@ -153,46 +199,57 @@ def _providers(
     for _name, council, _refusal in shape:
         if council is not None:
             used.update(spec.provider for spec in (*council.agents, council.chair) if spec.provider)
-    lines: list[str] = []
+    checks: list[Check] = []
     for name, table in sorted(loaded.providers.items()):
         if table.get("max_concurrency") != config_mod.AUTO or name not in used:
             continue
         limit, reason = probe.probe(name)
         if limit is None:
-            lines.append(NOTE + f"provider {name!r} (auto): reports no limit ({reason}) — a run would leave it uncapped")
+            checks.append(
+                Check(
+                    "provider",
+                    "note",
+                    f"provider {name!r} (auto): reports no limit ({reason}) — a run would leave it uncapped",
+                    {"provider": name, "limit": None, "reason": reason},
+                )
+            )
         else:
-            lines.append(OK + f"provider {name!r} (auto): takes {limit} request(s) at once")
-    return lines
+            line = f"provider {name!r} (auto): takes {limit} request(s) at once"
+            checks.append(Check("provider", "ok", line, {"provider": name, "limit": limit}))
+    return checks
 
 
-def _run_import() -> list[str]:
+def _run_import() -> list[Check]:
     """What a run loads at start: `mech_council.run` and, with it, every report renderer."""
     from importlib import import_module
 
     try:
         import_module("mech_council.run")
     except Exception as failure:
-        return [FAIL + f"run import: {type(failure).__name__}: {failure}"]
-    return [OK + "run import: mech_council.run loads — every report renderer with it"]
+        return [Check("run_import", "fail", f"run import: {type(failure).__name__}: {failure}")]
+    return [Check("run_import", "ok", "run import: mech_council.run loads — every report renderer with it")]
 
 
-def _namespaces() -> list[str]:
+def _namespaces() -> list[Check]:
     if sys.platform != "linux":
-        return [NOTE + f"{sys.platform!r}: no namespaces here — a run works in place (the members share the project)"]
+        line = f"{sys.platform!r}: no namespaces here — a run works in place (the members share the project)"
+        return [Check("namespaces", "note", line, {"platform": sys.platform})]
     worked, detail = _unshare_probe()
     if worked:
-        lines = [OK + "namespaces: unshare(CLONE_NEWUSER|CLONE_NEWNS) works"]
+        checks = [Check("namespaces", "ok", "namespaces: unshare(CLONE_NEWUSER|CLONE_NEWNS) works")]
     else:
-        lines = [
-            FAIL
-            + (
+        checks = [
+            Check(
+                "namespaces",
+                "fail",
                 f"namespaces: {detail} — a run would refuse here; pass --in-place (on Debian/Ubuntu set "
-                "kernel.unprivileged_userns_clone=1; in Docker allow unshare in the seccomp profile)"
+                "kernel.unprivileged_userns_clone=1; in Docker allow unshare in the seccomp profile)",
+                {"detail": detail},
             )
         ]
     if note := cli.proc_clearing_note(in_place=False):
-        lines.append(NOTE + note)
-    return lines
+        checks.append(Check("namespaces", "note", note))
+    return checks
 
 
 def _unshare_probe() -> tuple[bool, str]:
@@ -219,23 +276,38 @@ def _unshare_probe() -> tuple[bool, str]:
     return False, "the probe child was signalled"
 
 
-def _runs_root(project: str) -> list[str]:
+def _runs_root(project: str) -> list[Check]:
     from . import prune
 
     try:
         runs_dir = cli.runs_root_from_env(dict(os.environ))
     except cli.ConfigError as failure:
-        return [FAIL + f"runs root: {failure}"]
+        return [Check("runs_root", "fail", f"runs root: {failure}")]
     if cli.is_within(runs_dir, project):
-        return [FAIL + f"runs root: {runs_dir} is inside the project — a run would refuse (point COUNCIL_RUNS_DIR elsewhere)"]
+        line = f"runs root: {runs_dir} is inside the project — a run would refuse (point COUNCIL_RUNS_DIR elsewhere)"
+        return [Check("runs_root", "fail", line, {"path": runs_dir})]
     if os.path.isdir(runs_dir):
         count = prune.run_count(runs_dir)
         if count:
-            return [OK + f"runs root: {runs_dir} — {count} run(s) · `mech-council prune` clears the old ones"]
-        return [OK + f"runs root: {runs_dir}"]
+            return [
+                Check(
+                    "runs_root",
+                    "ok",
+                    f"runs root: {runs_dir} — {count} run(s) · `mech-council prune` clears the old ones",
+                    {"path": runs_dir, "runs": count},
+                )
+            ]
+        return [Check("runs_root", "ok", f"runs root: {runs_dir}", {"path": runs_dir, "runs": 0})]
     holder = runs_dir
     while holder and not os.path.isdir(holder):
         holder = os.path.dirname(holder)
     if not holder or not os.access(holder, os.W_OK | os.X_OK):
-        return [FAIL + f"runs root: {runs_dir} cannot be created (the nearest existing directory {holder or '/'} is not writable)"]
-    return [OK + f"runs root: {runs_dir} (created on first run)"]
+        return [
+            Check(
+                "runs_root",
+                "fail",
+                f"runs root: {runs_dir} cannot be created (the nearest existing directory {holder or '/'} is not writable)",
+                {"path": runs_dir},
+            )
+        ]
+    return [Check("runs_root", "ok", f"runs root: {runs_dir} (created on first run)", {"path": runs_dir, "runs": None})]

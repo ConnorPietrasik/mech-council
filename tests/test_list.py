@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import os
 
 import pytest
 
-from .conftest import write_project_config
+from .conftest import FAKE_PI, write_project_config
+
+
+def _councils(doc: dict) -> dict:
+    return {entry["name"]: entry for entry in doc["councils"]}
 
 
 def test_list_shows_every_council_with_its_effective_shape(cli, project):
@@ -219,6 +224,128 @@ def test_list_help_and_unknown_flag(cli, ground):
     result = cli(["list", "review"], cwd=ground)
     assert result.returncode == 2
     assert "accepts no positionals" in result.stderr
+
+
+def test_list_json_carries_the_councils_as_records(cli, project):
+    """--json: the same listing as one document — the config files, one record per council, in config order."""
+    result = cli(["list", "--json"], cwd=project)
+    assert result.returncode == 0, result.console
+    doc = json.loads(result.stdout)
+    assert doc["config"] == [os.path.join(project, "council.toml")]
+    assert doc["project_layer"] == os.path.join(project, "council.toml")
+    assert [entry["name"] for entry in doc["councils"]] == ["review", "plan"], "config order"
+    review, plan = doc["councils"]
+    assert review["convenable"] is True
+    assert review["mode"] == "review"
+    assert review["goal"] == "Is this right?"
+    assert [seat["name"] for seat in review["roster"]] == ["Metic", "Senior"]
+    assert review["chair"] == {"name": "Chair", "provider": None, "model": None}
+    # [defaults] differs from the built-in on exactly these
+    assert review["knobs"] == {"max_rounds": 2, "watchdog_sec": 0, "verbosity": "debug", "pi_cli": FAKE_PI}
+    assert review["providers"] == {}
+    assert review["extends"] == []
+    assert review["source"] == os.path.join(project, "council.toml")
+    assert plan["mode"] == "plan"
+
+
+def test_list_json_marks_templates_and_broken_councils(cli, project):
+    write_project_config(
+        project,
+        """\
+[councils._base]
+mode = "review"
+
+[councils._base.chair]
+name = "Chair"
+
+[[councils._base.agents]]
+name = "A"
+
+[[councils._base.agents]]
+name = "B"
+
+[councils.child]
+extends = "_base"
+goal = "on the base"
+
+[councils.child.chair]
+name = "Chair"
+
+[councils.solo]
+mode = "review"
+
+[councils.solo.chair]
+name = "Chair"
+
+[[councils.solo.agents]]
+name = "Only"
+""",
+    )
+    result = cli(["list", "--json"], cwd=project)
+    assert result.returncode == 0, result.console
+    by_name = _councils(json.loads(result.stdout))
+    assert by_name["_base"]["template"] is True
+    assert by_name["_base"]["convenable"] is True
+    assert by_name["child"]["extends"] == ["_base"]
+    assert by_name["child"]["goal"] == "on the base"
+    solo = by_name["solo"]
+    assert solo["convenable"] is False
+    assert "convenes 1 agent(s)" in solo["refusal"]
+    assert "mode" not in solo, "a council that does not convene has no shape to list"
+
+
+def test_list_json_carries_builder_roles_and_crew_knobs(cli, project):
+    write_project_config(
+        project,
+        """\
+[councils.planners]
+mode = "plan"
+goal = "Plan the build"
+
+[councils.planners.chair]
+name = "Plan Chair"
+
+[[councils.planners.agents]]
+name = "P1"
+
+[[councils.planners.agents]]
+name = "P2"
+
+[councils.build]
+mode = "implement"
+goal = "Build it"
+planner = "planners"
+
+[councils.build.chair]
+name = "Chair"
+
+[[councils.build.agents]]
+name = "Forge"
+
+[[councils.build.agents]]
+name = "Wordsmith"
+role = "prose"
+""",
+    )
+    result = cli(["list", "--json"], cwd=project)
+    assert result.returncode == 0, result.console
+    by_name = _councils(json.loads(result.stdout))
+    build = by_name["build"]
+    assert {seat["name"]: seat["role"] for seat in build["roster"]} == {"Forge": "both", "Wordsmith": "prose"}
+    assert build["knobs"] == {"planner": "planners", "in_place": True}
+    assert "role" not in by_name["planners"]["roster"][0], "a plan council's seats take no role"
+
+
+def test_list_json_flag_forms(cli, project):
+    assert cli(["list", "--json"], cwd=project).returncode == 0
+    result = cli(["list", "-c", os.path.join(project, "council.toml"), "--json"], cwd=project)
+    assert result.returncode == 0, result.console
+    result = cli(["list", "--json", "3"], cwd=project)
+    assert result.returncode == 2
+    assert "accepts no positionals" in result.stderr
+    result = cli(["list", "--json=true"], cwd=project)
+    assert result.returncode == 2
+    assert "does not take a value" in result.stderr
 
 
 def test_list_takes_project_and_config_flags(cli, project, ground):
