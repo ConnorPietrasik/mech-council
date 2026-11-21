@@ -79,6 +79,14 @@ def test_a_typoed_in_place_is_named_back(cli, project):
     assert "did you mean --in-place?" in result.console
 
 
+def test_rounds_below_one_is_a_usage_error(cli, project, canary):
+    for value in ("0", "-3", "+0"):
+        result = cli(["review", "--rounds", value], cwd=project)
+        assert result.returncode == 2, (value, result.console)
+        assert "whole number of 1 or more" in result.console, (value, result.console)
+    assert canary_entries(canary) == [], "a usage error creates nothing anywhere"
+
+
 def test_a_multi_council_file_needs_a_name(cli, project, canary):
     write_project_config(project, TWO_COUNCILS.format(pi=FAKE_PI))
     result = cli([], cwd=project)

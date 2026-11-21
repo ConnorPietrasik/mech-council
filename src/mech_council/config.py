@@ -765,8 +765,6 @@ def convene_without_pi(
         commit=bool(flat["commit"]),
         provider_concurrency=_provider_limits(config, agents, chair),
     )
-    if council.max_rounds < 1:
-        raise ConfigError(f"--rounds must be ≥ 1, got {council.max_rounds}")
     return council
 
 

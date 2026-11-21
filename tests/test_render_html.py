@@ -5,7 +5,7 @@ from __future__ import annotations
 from mech_council.deliberation import state
 from mech_council.render import report_review
 from mech_council.render.context import build_minimal
-from mech_council.render.html import OUTCOME_CLASS, render_html
+from mech_council.render.html import OUTCOME_CLASS, fallback_page, render_html
 from tests.test_render import build, context, item, stance
 
 
@@ -54,3 +54,12 @@ def test_the_minimal_report_is_one_page_too():
     assert "Why nothing ran" in page
     assert "interrupted by SIGINT 41.2 s in (phase 0)" in page
     assert f'<span class="badge {OUTCOME_CLASS["aborted"]}">aborted</span>' in page
+
+
+def test_the_fallback_page_is_a_page_not_markdown():
+    page = fallback_page("# The report\n\na <b>finding</b> & more", "review · /srv/app")
+    assert page.startswith("<!doctype html>")
+    assert page.count("<html") == 1, "one page, not a fragment"
+    assert "<b>finding</b>" not in page, "the markdown is data, never markup"
+    assert "a &lt;b&gt;finding&lt;/b&gt; &amp; more" in page, "the text lands verbatim, escaped"
+    assert "review · /srv/app" in page

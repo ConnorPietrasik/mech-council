@@ -93,7 +93,7 @@ positional arguments:
 flags:
   -p, --project <path>     project directory (default: the invoking cwd)
   -c, --config <file>      the only council.toml to read (default: <project>/council.toml over $XDG_CONFIG_HOME/council/council.toml)
-  -r, --rounds <N>         round limit (whole number, no cap)
+  -r, --rounds <N>         round limit (whole number of 1 or more, no cap)
   -g, --goal <text>        the goal the seats are briefed with
       --plan <file>        implement runs only: skip the plan phase and structure this plan document
                            (a previous run's plan.md) into the stages and gates the run builds
@@ -131,7 +131,7 @@ exit codes: 0 a result was written, 1 no result, 2 usage error, 130/143 signalle
 """
 
 
-def _whole_number(raw: str, flag: Flag) -> int:
+def _whole_number(raw: str, flag: Flag, *, minimum: int | None = None) -> int:
     text = raw.strip()
     if text and text[0] in "+-":
         digits, sign = text[1:], text[0]
@@ -140,7 +140,11 @@ def _whole_number(raw: str, flag: Flag) -> int:
     if not digits or not digits.isdigit():
         raise UsageError(f"--{flag.long} wants a whole number, not {raw!r}")
     value = int(digits)
-    return -value if sign == "-" else value
+    if sign == "-":
+        value = -value
+    if minimum is not None and value < minimum:
+        raise UsageError(f"--{flag.long} wants a whole number of {minimum} or more, not {raw!r}")
+    return value
 
 
 def parse_args(argv: list[str]) -> Args:
@@ -187,7 +191,7 @@ def parse_args(argv: list[str]) -> Args:
         if flag.choices and value not in flag.choices:
             raise UsageError(f"--{flag.long} is one of {'|'.join(flag.choices)}, not {value!r}")
         if flag.long == "rounds":
-            value_num = _whole_number(value, flag)
+            value_num = _whole_number(value, flag, minimum=1)
             _record_override(args, "rounds", value_num, flag, args.notes)
         else:
             _record_override(args, flag.long.replace("-", "_"), value, flag, args.notes)

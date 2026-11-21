@@ -770,7 +770,7 @@ def _report(
         paths = [os.path.join(run_dir, name) for name in files]
     context = None
     doc = None
-    page_title = ""
+    page_title = f"{council.name} · {council.project}"
     try:
         context = _report_context(
             council,
@@ -804,7 +804,6 @@ def _report(
                 doc = report_plan.build(docket, context, run_dir=run_dir, converged=_converged(docket), record_name=record_name)
             else:
                 doc = report_review.build(docket, context, run_dir=run_dir)
-        page_title = f"{council.name} · {council.project}"
         markdown_text = markdown_render.render_md(doc)  # the console copy is always the markdown of the same document
     except Exception as failure:
         console.say(f"the report could not be rendered ({type(failure).__name__}: {failure}) — writing what can be said instead")
@@ -830,21 +829,25 @@ def _report(
                     texts[name] = json_render.render(docket, context, reason=aborted or outcome)
                 except Exception as failure:  # the report still lands, as valid JSON
                     texts[name] = json_render.fallback(outcome, f"{type(failure).__name__}: {failure}")
-        elif doc is None:
-            if name == files[0]:  # the fallback lands in the primary file only
-                texts[name] = markdown_text
         elif name.endswith(".html"):
-            try:
-                texts[name] = html_render.render_html(doc, page_title)
-            except Exception as failure:  # the report still lands, as markdown
-                console.say(f"the report could not be rendered ({type(failure).__name__}: {failure}) — writing what can be said instead")
-                console.event(
-                    "report_render_failed",
-                    kind=type(failure).__name__,
-                    reason=str(failure),
-                    frames=traceback.format_exc(limit=4).strip().splitlines()[-3:],
-                )
-                texts[name] = markdown_text
+            if doc is None:
+                texts[name] = html_render.fallback_page(markdown_text, page_title)
+            else:
+                try:
+                    texts[name] = html_render.render_html(doc, page_title)
+                except Exception as failure:  # the page still lands, as the plain page of the markdown
+                    console.say(
+                        f"the report could not be rendered ({type(failure).__name__}: {failure}) — writing what can be said instead"
+                    )
+                    console.event(
+                        "report_render_failed",
+                        kind=type(failure).__name__,
+                        reason=str(failure),
+                        frames=traceback.format_exc(limit=4).strip().splitlines()[-3:],
+                    )
+                    texts[name] = html_render.fallback_page(markdown_text, page_title)
+        elif doc is None and name != files[0]:
+            continue  # the markdown fallback lands in the primary file only
         else:
             texts[name] = markdown_text
     primary = paths[0]

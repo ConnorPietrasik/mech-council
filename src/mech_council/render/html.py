@@ -122,6 +122,26 @@ def render_html(report: Report, page_title: str) -> str:
     )
 
 
+def fallback_page(markdown_text: str, page_title: str) -> str:
+    """The report's page when the page's own renderer fails: the markdown, verbatim, in a plain page."""
+    return (
+        "<!doctype html>\n"
+        '<html lang="en">\n'
+        "<head>\n"
+        '<meta charset="utf-8">\n'
+        f"<title>{_html.escape(page_title, quote=False)}</title>\n"
+        "<style>\n"
+        "body { margin: 2rem; font: 14px/1.5 ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace; }\n"
+        "pre { white-space: pre-wrap; word-break: break-word; }\n"
+        "</style>\n"
+        "</head>\n"
+        "<body>\n"
+        f"<pre>{_html.escape(markdown_text)}</pre>\n"
+        "</body>\n"
+        "</html>\n"
+    )
+
+
 _CSS = """\
 :root {
   --fg: #1f2328; --muted: #656d76; --bg: #ffffff; --card: #f6f8fa; --line: #d0d7de;
