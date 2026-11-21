@@ -48,6 +48,10 @@ from .port import Port
 from .process import lifecycle
 from .prompts.brief import Brief
 from .render import context as report_context
+from .render import html as html_render
+from .render import json_report as json_render
+from .render import markdown as markdown_render
+from .render import report_fix, report_implement, report_plan, report_review
 from .render.context import Interrupted
 from .sandbox import journal as journal_mod
 from .startup import report_paths
@@ -757,11 +761,6 @@ def _report(
     Returns the primary report's path and its markdown text (the console copy, even when the
     run keeps no markdown file).
     """
-    from .render import html as html_render
-    from .render import json_report as json_render
-    from .render import markdown as markdown_render
-    from .render import report_fix, report_implement, report_plan, report_review
-
     files = council.adapter.report_files(council.report_format)
     html_file = next((name for name in files if name.endswith(".html")), "")
     record_name = council.adapter.companion if keep_record else ""

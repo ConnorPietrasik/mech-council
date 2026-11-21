@@ -17,10 +17,10 @@ FAIL = "fail: "
 HELP = """\
 usage: mech-council doctor [flags]
 
-Check what a run needs on this host: fork, the config, pi, the auto providers, the
-namespaces the sandbox stands on, and the runs root. No council is convened and no prompt is
-spent: pi is probed with `--version`, an auto provider with its limit report, the namespaces in
-a throwaway child.
+Check what a run needs on this host: fork, the config, pi, the auto providers, the run's own
+import, the namespaces the sandbox stands on, and the runs root. No council is convened and no
+prompt is spent: pi is probed with `--version`, an auto provider with its limit report, the
+namespaces in a throwaway child.
 
 flags:
   -p, --project <path>   project directory (default: the invoking cwd)
@@ -78,6 +78,7 @@ def _checks(project: str, parsed: cli.InspectArgs) -> list[str]:
             lines.extend(_config(loaded, shape))
     lines.extend(_pi(loaded, shape, project))
     lines.extend(_providers(loaded, shape))
+    lines.extend(_run_import())
     lines.extend(_namespaces())
     lines.extend(_runs_root(project))
     if nested := cli.check_nested_guard(False, environ):
@@ -162,6 +163,17 @@ def _providers(
         else:
             lines.append(OK + f"provider {name!r} (auto): takes {limit} request(s) at once")
     return lines
+
+
+def _run_import() -> list[str]:
+    """What a run loads at start: `mech_council.run` and, with it, every report renderer."""
+    from importlib import import_module
+
+    try:
+        import_module("mech_council.run")
+    except Exception as failure:
+        return [FAIL + f"run import: {type(failure).__name__}: {failure}"]
+    return [OK + "run import: mech_council.run loads — every report renderer with it"]
 
 
 def _namespaces() -> list[str]:

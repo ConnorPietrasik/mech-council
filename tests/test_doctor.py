@@ -17,6 +17,7 @@ def test_doctor_passes_on_a_working_host(cli, project):
     assert "2 convenable council(s): review, plan" in out
     if sys.platform == "linux":
         assert "ok:   namespaces: unshare(CLONE_NEWUSER|CLONE_NEWNS) works" in out
+    assert "ok:   run import: " in out
     assert "ok:   runs root: " in out
     assert "everything a run needs is in place" in out
 
@@ -43,6 +44,29 @@ name = "B"
     result = cli(["doctor"], cwd=project, env={"PATH": empty})
     assert result.returncode == 1
     assert "fail: pi: no pi CLI found" in result.stdout
+    assert "a run would refuse here" in result.stdout
+
+
+def test_doctor_fails_when_a_report_renderer_is_missing(cli, project, tmp_path):
+    (tmp_path / "sitecustomize.py").write_text(
+        """\
+import importlib.abc, sys
+
+class _Missing(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == 'mech_council.render.report_fix':
+            raise ImportError("cannot import name 'report_fix' from 'mech_council.render'")
+        return None
+
+sys.meta_path.insert(0, _Missing())
+""",
+        encoding="utf-8",
+    )
+    base = os.environ.get("PYTHONPATH", "")
+    prefix = f"{base}{os.pathsep}" if base else ""
+    result = cli(["doctor"], cwd=project, env={"PYTHONPATH": prefix + str(tmp_path)})
+    assert result.returncode == 1, result.console
+    assert "fail: run import: ImportError: cannot import name 'report_fix'" in result.stdout
     assert "a run would refuse here" in result.stdout
 
 

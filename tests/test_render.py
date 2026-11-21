@@ -815,3 +815,32 @@ def test_the_diffstat_stat_line_strips_the_bar_and_drops_the_summary_line():
     assert report_implement._stat_line(" src/img.png | Bin 1234 -> 5678 bytes") == "src/img.png | Bin 1234 -> 5678 bytes"
     # a blank line is not a file line: it comes back empty rather than raising
     assert report_implement._stat_line("") == "" and report_implement._stat_line("   ") == ""
+
+
+def test_a_broken_report_renderer_fails_the_run_at_import():
+    """A run that cannot import its renderers refuses at start, not after the report step is spent."""
+    import importlib
+    import importlib.abc
+    import sys
+
+    import pytest
+
+    class _Missing(importlib.abc.MetaPathFinder):
+        def find_spec(self, fullname, path=None, target=None):
+            if fullname == "mech_council.render.report_fix":
+                raise ImportError("cannot import name 'report_fix' from 'mech_council.render'")
+            return None
+
+    finder = _Missing()
+    saved = {name: mod for name, mod in sys.modules.items() if name.startswith("mech_council")}
+    for name in saved:
+        del sys.modules[name]
+    sys.meta_path.insert(0, finder)
+    try:
+        with pytest.raises(ImportError, match="cannot import name 'report_fix'"):
+            importlib.import_module("mech_council.run")
+    finally:
+        sys.meta_path.remove(finder)
+        for name in [name for name in sys.modules if name.startswith("mech_council")]:
+            del sys.modules[name]
+        sys.modules.update(saved)
