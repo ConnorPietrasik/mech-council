@@ -15,10 +15,10 @@ import contextlib
 import json
 import os
 
+from ..checkpoint import Checkpoint
 from ..console import Console
 from ..crews import Crew, Crews
 from ..extraction import Extraction, map_severity, parse_replan, parse_structure, parse_work
-from ..humaninput import Checkpoint
 from ..port import Port, RawAsk
 from ..prompts import fix as fix_text
 from ..render.text import severity_key

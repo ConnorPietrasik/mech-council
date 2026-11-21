@@ -6,10 +6,10 @@ import asyncio
 
 import pytest
 
+from mech_council.checkpoint import Checkpoint, parse_line, render_ask_set, render_notes
 from mech_council.deliberation import escalations, state
 from mech_council.deliberation import notes as ledger
-from mech_council.humaninput import Checkpoint, parse_line, render_ask_set, render_notes
-from mech_council.humanio import EOF
+from mech_council.stdin import EOF
 
 NAMES = {"Agent1": "Metic", "Agent2": "Senior", "chair": "Gavel"}
 

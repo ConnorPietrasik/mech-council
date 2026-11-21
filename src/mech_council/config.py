@@ -76,7 +76,7 @@ COUNCIL_KEYS = set(SCALAR_KEYS) | {"agents", "chair", "extends"}
 TEMPLATE_PREFIX = "_"
 
 #: council names the subcommands claim for themselves: a config may not name a council after one
-RESERVED_NAMES: tuple[str, ...] = ("init", "list", "doctor")
+RESERVED_NAMES: tuple[str, ...] = ("init", "list", "doctor", "prune")
 
 
 @dataclass

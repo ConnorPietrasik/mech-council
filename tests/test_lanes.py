@@ -11,11 +11,11 @@ import pytest
 
 from mech_council.asks import REPAIR_ASKS, AskLost, AskUnusable, Lanes, needs_repair
 from mech_council.chairwork import Chair, ChairUnusable
+from mech_council.checkpoint import Checkpoint
 from mech_council.config import Council, MemberSpec, provider_seat_pool
 from mech_council.console import Console as RunConsole
 from mech_council.deliberation import escalations
 from mech_council.deliberation.state import Docket
-from mech_council.humaninput import Checkpoint
 from mech_council.members import MemberGone, Members
 from mech_council.pi_rpc import Answer, ChildGone
 from mech_council.prompts.brief import Brief

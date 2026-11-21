@@ -2204,11 +2204,11 @@ def test_the_build_checkpoint_drains_off_cycle_answers():
     import types
     from typing import cast
 
+    from mech_council.checkpoint import Checkpoint
     from mech_council.console import Console
     from mech_council.deliberation import escalations
     from mech_council.deliberation.implement import Implement
     from mech_council.deliberation.state import ANSWERED, Docket
-    from mech_council.humaninput import Checkpoint
 
     class TtyReader:
         tty = True

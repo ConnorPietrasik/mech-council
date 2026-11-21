@@ -258,6 +258,8 @@ def resolve_project(raw: str | None) -> str:
 
 
 def runs_root_from_env(environ: dict[str, str]) -> str:
+    """The runs root; a relative `COUNCIL_RUNS_DIR` counts from the invoking cwd — the environment's
+    `$CWD` when it carries one, else this process's cwd."""
     raw = environ.get("COUNCIL_RUNS_DIR") or ""
     if raw:
         return os.path.realpath(raw if os.path.isabs(raw) else os.path.join(environ.get("CWD", os.getcwd()), raw))
@@ -272,6 +274,7 @@ def runs_root_from_env(environ: dict[str, str]) -> str:
 
 
 def _user_config_path(environ: dict[str, str]) -> str | None:
+    """The user council.toml; a relative `COUNCIL_CONFIG` resolves against the same invoking cwd `runs_root_from_env` reads."""
     raw = environ.get("COUNCIL_CONFIG") or ""
     if raw:
         return os.path.realpath(raw if os.path.isabs(raw) else os.path.join(environ.get("CWD", os.getcwd()), raw))

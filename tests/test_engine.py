@@ -2701,7 +2701,7 @@ def test_a_split_menu_offers_the_directions_in_ids_and_prints_them_in_names():
     """The menu is stored in the ids the seats read and printed in names; every line carries the plan's own claim and stages."""
     import asyncio
 
-    from mech_council.humaninput import render_ask_set
+    from mech_council.checkpoint import render_ask_set
 
     def reply(ask):
         if ask.phase == "phase0":

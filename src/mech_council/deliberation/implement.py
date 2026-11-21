@@ -10,10 +10,10 @@ import asyncio
 import contextlib
 import os
 
+from ..checkpoint import Checkpoint
 from ..console import Console
 from ..crews import Crew, Crews
 from ..extraction import Extraction, parse_replan, parse_work
-from ..humaninput import Checkpoint
 from ..port import Port
 from ..prompts import implement as impl_text
 from .engine import Abort, CheckpointOutcome, Engine, RawAsk

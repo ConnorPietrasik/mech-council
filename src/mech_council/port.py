@@ -4,11 +4,11 @@ from dataclasses import dataclass, field
 
 from .asks import AskLost, AskUnusable, Lanes
 from .chairwork import Chair, ChairUnusable
+from .checkpoint import Checkpoint
 from .config import Council
 from .console import Console
 from .deliberation.engine import Abort, CheckpointOutcome, RawAsk
 from .deliberation.state import CHAIR_ID, Docket
-from .humaninput import Checkpoint
 from .prompts.brief import Brief
 
 

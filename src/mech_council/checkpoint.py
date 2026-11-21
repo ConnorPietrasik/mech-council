@@ -7,7 +7,7 @@ from .deliberation.engine import CheckpointOutcome
 from .deliberation.escalations import effective_class, showable, stop_holders
 from .deliberation.state import ASKED, MAX_FIELD_CHARS, Docket, HumanMessage, Note, Question
 from .deliberation.termination import unsettled_questions
-from .humanio import EOF
+from .stdin import EOF
 
 #: The id and the separator are both tolerant.
 _ANSWER = re.compile(r"^\s*(h\d+)\s*[:=]\s*(.*)$", re.DOTALL | re.IGNORECASE)

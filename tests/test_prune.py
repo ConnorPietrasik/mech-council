@@ -10,6 +10,8 @@ import time
 
 import pytest
 
+from .conftest import write_project_config
+
 DAY_S = 86400.0
 
 
@@ -63,6 +65,33 @@ def test_prune_help_and_flags(cli, ground):
 
 def test_prune_of_a_missing_root_is_a_noop(cli, ground):
     result = cli(["prune"], cwd=ground, env={"COUNCIL_RUNS_DIR": os.path.join(ground, "nowhere")})
+    assert result.returncode == 0
+    assert "nothing to prune" in result.stdout
+
+
+def test_a_council_named_prune_is_reserved(cli, project):
+    write_project_config(
+        project,
+        """\
+[councils.prune]
+mode = "review"
+
+[councils.prune.chair]
+name = "Chair"
+
+[[councils.prune.agents]]
+name = "A"
+
+[[councils.prune.agents]]
+name = "B"
+""",
+    )
+    # the config is refused wherever it is read …
+    refused = cli(["list"], cwd=project)
+    assert refused.returncode == 1
+    assert "reserved" in refused.console
+    # … and the name the council took is the subcommand's: it keeps pruning, it never convenes
+    result = cli(["prune"], cwd=project, env={"COUNCIL_RUNS_DIR": os.path.join(os.path.dirname(project), "runs")})
     assert result.returncode == 0
     assert "nothing to prune" in result.stdout
 

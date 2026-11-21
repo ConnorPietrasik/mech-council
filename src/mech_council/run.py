@@ -15,6 +15,7 @@ from dataclasses import asdict
 from . import runjson
 from .asks import AskUnusable, Lanes
 from .chairwork import Chair, ChairUnusable
+from .checkpoint import Checkpoint
 from .cli import DEBUG, DETAIL, FULL, SUMMARY, VERBOSITY_LEVELS
 from .config import Council
 from .console import Console, Transcripts
@@ -40,8 +41,6 @@ from .deliberation.state import (
     Execution,
 )
 from .deliberation.termination import direction_rule
-from .humaninput import Checkpoint
-from .humanio import LineReader
 from .interrupt import Brake, owed, signal_name
 from .members import MemberGone, Members
 from .port import Port
@@ -55,6 +54,7 @@ from .render import report_fix, report_implement, report_plan, report_review
 from .render.context import Interrupted
 from .sandbox import journal as journal_mod
 from .startup import report_paths
+from .stdin import LineReader
 from .watchdog import Watchdog
 
 EXIT_OK, EXIT_ABORT = 0, 1
