@@ -125,7 +125,7 @@ def test_a_fix_council_states_no_goal_and_the_review_crew_keeps_its_own(tmp_path
 
 
 def test_the_review_file_flag_supersedes_the_review_council(tmp_path):
-    """The README's `fixit --review-file` works on a council that names a review council: the
+    """The doc's `fixit --review-file` works on a council that names a review council: the
     flag supersedes the config, so the file run convenes no review crew."""
     report = os.path.join(str(tmp_path), "report.json")
     council = convene(tmp_path, body(), review_file=report)

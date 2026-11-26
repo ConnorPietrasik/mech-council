@@ -401,7 +401,7 @@ PROBE(closed=closed, readable=readable)
     if has_ptrace_power():
         pytest.skip(
             "SKIPPED (run has ptrace power): the clearing re-owns /proc/<orch>/fd to uid 0 and a member's mapped root "
-            "is this run's own uid, so at uid 0 the member owns that directory and lists it; see README, "
+            "is this run's own uid, so at uid 0 the member owns that directory and lists it; see docs/mech-council.md, "
             "'The sandbox' — the /proc mask depends on the run's uid and is not a boundary against a member"
         )
     assert set(row["closed"].values()) == {"EACCES"}, row["closed"]
