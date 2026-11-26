@@ -4,6 +4,8 @@ A council of coding agents that reviews a project, plans a task, implements one 
 
 `mech-council` convenes a council that you describe in a `council.toml` file (seats and a chair, each a [`pi`](https://github.com/earendil-works/pi) session on any model and provider you like). The seats read your code, argue about it, and have to sign off; the chair merges duplicate findings, compares plans and notices when a seat is not making any progress. At the end of the run you receive a report with the findings.
 
+I use review pretty often and find it very helpful for finding out of the way bugs, and plan can be helpful... tbh haven't really used the other two but added because I had the idea.
+
 The full documentation is in [docs/mech-council.md](https://github.com/ConnorPietrasik/mech-council/blob/master/docs/mech-council.md).
 
 ## Requirements
