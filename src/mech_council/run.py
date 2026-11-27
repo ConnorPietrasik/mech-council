@@ -88,7 +88,7 @@ def _disk_line(run_dir: str, report_paths: list[str]) -> str:
 async def orchestrate(launch, sandbox) -> int:
     council = launch.council
     run_dir, runs_dir = launch.run_dir, launch.runs_dir
-    console = Console(run_dir=run_dir, verbosity=council.verbosity)
+    console = Console(run_dir=run_dir, verbosity=council.verbosity, capture=False)
     lineage = f" extends {' → '.join(council.extends)}" if council.extends else ""
     is_implement = council.mode == "implement"
     is_build = council.mode in ("implement", "fix")

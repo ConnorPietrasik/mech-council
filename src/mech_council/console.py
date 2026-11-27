@@ -10,15 +10,23 @@ from .cli import DEBUG
 
 
 class Console:
-    def __init__(self, *, run_dir: str | None = None, stream=None, verbosity: int = 0) -> None:
+    """The run's narration: the lines and events, printed as they happen.
+
+    `capture` keeps a copy of both in memory for a reader — the tests read them back; a live
+    run turns it off so the lists do not grow unbounded.
+    """
+
+    def __init__(self, *, run_dir: str | None = None, stream=None, verbosity: int = 0, capture: bool = True) -> None:
         self.stream = stream if stream is not None else sys.stdout
         self.events_path = os.path.join(run_dir, "events.jsonl") if run_dir and verbosity >= DEBUG else ""
         self._events: list[dict] = []
         self.lines: list[str] = []
+        self.capture = capture
         self.started = time.monotonic()
 
     def say(self, text: str) -> None:
-        self.lines.append(text)
+        if self.capture:
+            self.lines.append(text)
         print(text, file=self.stream, flush=True)
 
     def note(self, text: str) -> None:
@@ -26,8 +34,9 @@ class Console:
 
     def event(self, name: str, **fields) -> None:
         record = {"event": name, "at": round(time.monotonic() - self.started, 3), **fields}
-        self._events.append(record)
-        self.lines.append(f"[event] {name}")
+        if self.capture:
+            self._events.append(record)
+            self.lines.append(f"[event] {name}")
         if self.events_path:
             with open(self.events_path, "a", encoding="utf-8", errors="backslashreplace") as handle:
                 handle.write(json.dumps(record, ensure_ascii=False) + "\n")
