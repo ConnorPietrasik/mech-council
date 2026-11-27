@@ -9,6 +9,7 @@ from typing import cast
 
 import pytest
 
+import mech_council.asks as asks
 from mech_council.asks import REPAIR_ASKS, AskLost, AskUnusable, Lanes, needs_repair
 from mech_council.chairwork import Chair, ChairUnusable
 from mech_council.checkpoint import Checkpoint
@@ -230,6 +231,16 @@ other half."""
 
 def run(coro):
     return asyncio.run(coro)
+
+
+async def _until(predicate, what: str) -> None:
+    """Poll for the moment the watchdog must arm at — a prompt spent, a continue in flight —
+    so it is observed, not guessed: a fixed sleep misses it on a loaded machine."""
+    deadline = time.monotonic() + 5
+    while not predicate():
+        if time.monotonic() >= deadline:
+            raise AssertionError(what)
+        await asyncio.sleep(0.005)
 
 
 # ------------------------------------------------------------ The two-lane rule's lanes
@@ -685,27 +696,255 @@ def test_the_second_failure_ends_the_run_naming_the_member_and_the_round():
     assert "restart" in str(failure)
 
 
-def test_an_errored_first_prompt_is_an_unusable_seat_naming_the_provider():
-    """The unusable-seat rule, and *only* the first prompt: the same error later is restart-and-re-ask's path."""
+def test_an_errored_first_prompt_climbs_the_ladder_before_calling_the_seat_unusable(monkeypatch):
+    """The unusable-seat rule, and *only* the first prompt: the provider error climbs the ladder —
+    two continues in the session, the recreate, one re-ask — and the seat is called unusable only when it holds."""
+    monkeypatch.setenv("COUNCIL_CONTINUE_WAITS_S", "0.01,0.01")
 
     async def main():
-        board, members, _console, _ = lanes(script={"seat1-one": [{"stop": "error", "error": "401 invalid api key"}]})
+        board, members, _console, _ = lanes(script={"seat1-one": [{"stop": "error", "error": "401 invalid api key"}] * 4})
         with pytest.raises(AskUnusable) as raised:
             await board.ask_agent(
                 "Agent1",
                 "go",
                 round_=0,
                 kind="phase0",
-                parse_kw={"mode": "review", "me": "seat1-one", "known_items": set()},
+                parse_kw={"mode": "review"},
                 phase="phase0",
                 classify_unusable=True,
+            )
+        return raised.value, members.members["seat1-one"].restarts, members.members["seat1-one"].rpc.calls
+
+    failure, restarts, calls = run(main())
+    assert restarts == 1, "the ladder recreates the seat before it gives up"
+    assert len(calls) == 4, "the original prompt, two continues, the re-ask"
+    assert "401" in calls[1], "the continue tells the seat what the provider failed with"
+    assert calls[3] == "go", "the re-ask after the recreate is the full prompt"
+    assert "anthropic" in str(failure) and "claude-opus-4" in str(failure)
+    assert "401" in str(failure)
+    assert "after 4 prompt(s)" in str(failure), "the unusable message names the prompts the ladder spent"
+
+
+def test_a_provider_error_that_clears_is_answered_in_the_session_not_recreated(monkeypatch):
+    """The ladder's first rung: after the wait the same session continues and answers — the recreate is never spent."""
+    monkeypatch.setenv("COUNCIL_CONTINUE_WAITS_S", "0.01,0.01")
+
+    async def main():
+        error = {"stop": "error", "error": "429 rate limited"}
+        board, members, _console, _ = lanes(script={"seat1-one": [error, dict(error), {"text": verdict()}]})
+        outcome = await board.ask_agent(
+            "Agent1", "go", round_=1, kind="verdict", parse_kw={"mode": "review", "me": "seat1-one", "known_items": set()}
+        )
+        return outcome, members.members["seat1-one"].restarts, members.members["seat1-one"].rpc.calls
+
+    outcome, restarts, calls = run(main())
+    assert restarts == 0, "the session survived the blip: no recreate"
+    assert outcome.data is not None and outcome.data.data["signoff"] is True
+    assert len(calls) == 3, "the original, one failed continue, the answered continue"
+    assert calls[1] != "go" and "429" in calls[1], "the continue carries the provider's failure into the session"
+
+
+def test_an_errored_later_ask_spends_the_ladder_and_gives_up_as_lost_not_unusable(monkeypatch):
+    """The unusable exit is the seat's first prompt alone: the same error on a later prompt spends the
+    whole ladder — the waits, the two continues, the recreate, the re-ask — and ends in a lost ask."""
+    monkeypatch.setenv("COUNCIL_CONTINUE_WAITS_S", "0.02,0.05")
+
+    async def main():
+        board, members, console, _ = lanes(script={"seat1-one": [{"text": verdict()}] + [{"stop": "error", "error": "503 overloaded"}] * 4})
+        first = await board.ask_agent(
+            "Agent1", "go", round_=1, kind="verdict", parse_kw={"mode": "review", "me": "seat1-one", "known_items": set()}
+        )
+        started = time.monotonic()
+        with pytest.raises(AskLost) as raised:
+            await board.ask_agent(
+                "Agent1", "go", round_=2, kind="verdict", parse_kw={"mode": "review", "me": "seat1-one", "known_items": set()}
+            )
+        elapsed = time.monotonic() - started
+        return raised.value, members.members["seat1-one"].restarts, members.members["seat1-one"].rpc.calls, elapsed, first, console
+
+    failure, restarts, calls, elapsed, first, console = run(main())
+    assert first.data is not None, "the earlier ask is untouched"
+    assert restarts == 1, "the recreate is the ladder's last rung"
+    assert len(calls) == 5, "the first ask plus the ladder's four prompts"
+    assert elapsed >= 0.07, "the ladder waited before its continues"
+    assert "2 continues" in str(failure), "the note names the rungs spent"
+    assert "503" in str(failure)
+    assert [e["type"] for e in console.events].count("provider_error") == 4, (
+        "every refusal is reported: the original, both continues, the re-ask"
+    )
+
+
+def test_a_continue_that_dies_on_transport_takes_the_recreate_rung(monkeypatch):
+    """The session dies while climbing: the ladder stops spending the dead session, the recreate takes over."""
+    monkeypatch.setenv("COUNCIL_CONTINUE_WAITS_S", "0.01,0.01")
+
+    async def main():
+        board, members, _console, _ = lanes(script={"seat1-one": [{"stop": "error", "error": "503 overloaded"}, GONE, {"text": verdict()}]})
+        outcome = await board.ask_agent(
+            "Agent1", "go", round_=1, kind="verdict", parse_kw={"mode": "review", "me": "seat1-one", "known_items": set()}
+        )
+        return outcome, members.members["seat1-one"].restarts, members.members["seat1-one"].rpc.calls
+
+    outcome, restarts, calls = run(main())
+    assert restarts == 1
+    assert len(calls) == 3, "the original, the continue that died, the re-ask after the recreate"
+    assert calls[2] == "go"
+    assert outcome.data is not None
+
+
+def test_a_continue_that_dies_on_transport_keeps_the_provider_error_in_the_failure(monkeypatch):
+    """The death that ends the ladder does not erase what started it: the failure names the provider
+    error and the transport death together."""
+    monkeypatch.setenv("COUNCIL_CONTINUE_WAITS_S", "0.01,0.01")
+
+    async def main():
+        board, members, _console, _ = lanes(script={"seat1-one": [{"stop": "error", "error": "503 overloaded"}, GONE, GONE]})
+        with pytest.raises(AskLost) as raised:
+            await board.ask_agent(
+                "Agent1", "go", round_=1, kind="verdict", parse_kw={"mode": "review", "me": "seat1-one", "known_items": set()}
             )
         return raised.value, members.members["seat1-one"].restarts
 
     failure, restarts = run(main())
-    assert restarts == 0, "an unusable seat is not restarted: one prompt and it is over"
-    assert "anthropic" in str(failure) and "claude-opus-4" in str(failure)
-    assert "401" in str(failure)
+    assert restarts == 1
+    assert "503 overloaded" in str(failure) and "child stdout closed" in str(failure)
+
+
+def test_a_watchdog_replacement_mid_ladder_is_re_asked_not_continued(monkeypatch):
+    """The ladder never continues a session the watchdog replaced: the replacement takes the full
+    prompt in the re-ask, and the ask lane spends no second restart on it."""
+    monkeypatch.setenv("COUNCIL_CONTINUE_WAITS_S", "0.2,0.2")
+
+    async def main():
+        board, members, console, _ = lanes(script={"seat1-one": [{"stop": "error", "error": "503 overloaded"}]})
+        seat = members.members["seat1-one"]
+        fresh = FakeMember("seat1-one", "Agent1", FakeRpc([{"text": verdict()}]))
+        seat.replacement = fresh  # the watchdog's restart lands a fresh session
+        ask = asyncio.create_task(
+            board.ask_agent("Agent1", "go", round_=1, kind="verdict", parse_kw={"mode": "review", "me": "seat1-one", "known_items": set()})
+        )
+        await _until(lambda: len(seat.rpc.calls) == 1, "the ask to error and the ladder to take its first wait")
+        await board.abort_member("seat1-one")
+        await board.restart_member("seat1-one", why="no event for 400s")
+        outcome = await asyncio.wait_for(ask, 5)
+        return outcome, seat, fresh, console
+
+    outcome, seat, fresh, console = run(main())
+    assert outcome.data is not None
+    assert fresh.rpc.calls == ["go"], "the replacement is re-asked the full prompt, never a continue"
+    assert len(seat.rpc.calls) == 1, "the old session spent its one prompt, not a continue"
+    assert fresh.restarts == 1, "the watchdog's restart stands: the ask lane spends no second one"
+    assert any(e["type"] == "ask_recontexted" for e in console.events)
+    assert not [e for e in console.events if e["type"] == "provider_error_cleared"], "nothing cleared: the session changed"
+
+
+def test_a_watchdog_replacement_mid_ladder_that_errors_gives_up_without_a_second_restart(monkeypatch):
+    """The replacement the watchdog lands mid-ladder is re-asked once and given up on, not restarted
+    a second time by the ask lane."""
+    monkeypatch.setenv("COUNCIL_CONTINUE_WAITS_S", "0.2,0.2")
+
+    async def main():
+        board, members, console, _ = lanes(script={"seat1-one": [{"stop": "error", "error": "503 overloaded"}]})
+        seat = members.members["seat1-one"]
+        fresh = FakeMember("seat1-one", "Agent1", FakeRpc([{"stop": "error", "error": "503 overloaded"}]))
+        seat.replacement = fresh
+        ask = asyncio.create_task(
+            board.ask_agent("Agent1", "go", round_=1, kind="verdict", parse_kw={"mode": "review", "me": "seat1-one", "known_items": set()})
+        )
+        await _until(lambda: len(seat.rpc.calls) == 1, "the ask to error and the ladder to take its first wait")
+        await board.abort_member("seat1-one")
+        await board.restart_member("seat1-one", why="no event for 400s")
+        with pytest.raises(AskLost) as raised:
+            await asyncio.wait_for(ask, 5)
+        return raised.value, fresh
+
+    failure, fresh = run(main())
+    assert fresh.restarts == 1, "one recreate: the watchdog's"
+    assert fresh.rpc.calls == ["go"]
+    assert "503 overloaded" in str(failure)
+
+
+def test_a_continue_interrupted_by_a_watchdog_restart_is_re_asked_in_the_replacement(monkeypatch):
+    """A watchdog restart mid-continue settles the continue as an abort; the replacement has already
+    landed, so the re-ask goes to it — no nudge of a session that never had the ask."""
+    monkeypatch.setenv("COUNCIL_CONTINUE_WAITS_S", "0.2,0.2")
+
+    async def main():
+        board, members, console, _ = lanes(script={"seat1-one": [{"stop": "error", "error": "503 overloaded"}, {"hang": 5, "text": ""}]})
+        seat = members.members["seat1-one"]
+        fresh = FakeMember("seat1-one", "Agent1", FakeRpc([{"text": verdict()}]))
+        seat.replacement = fresh
+        ask = asyncio.create_task(
+            board.ask_agent("Agent1", "go", round_=1, kind="verdict", parse_kw={"mode": "review", "me": "seat1-one", "known_items": set()})
+        )
+        await _until(lambda: len(seat.rpc.calls) == 2, "the ladder's continue to be in flight")
+        await board.abort_member("seat1-one")
+        await board.restart_member("seat1-one", why="no event for 400s")
+        outcome = await asyncio.wait_for(ask, 5)
+        return outcome, fresh, console
+
+    outcome, fresh, console = run(main())
+    assert outcome.data is not None
+    assert fresh.rpc.calls == ["go"], "the replacement is re-asked the full prompt, not nudged"
+    assert any(e["type"] == "ask_recontexted" for e in console.events)
+    assert not [e for e in console.events if e["type"] == "seat_nudged"], "a bare restart is re-asked, not nudged"
+
+
+def test_an_errored_continue_that_the_watchdog_interrupts_settles_as_the_interrupt(monkeypatch):
+    """A continue that ends in a provider error the moment the chair's interrupt lands is the interrupt:
+    the session is nudged with the fresh reason — the error spends no second rung, and the reason is
+    consumed here, not left to ride into a later abort."""
+    monkeypatch.setenv("COUNCIL_CONTINUE_WAITS_S", "0.01,0.01")
+
+    async def main():
+        board, members, console, _ = lanes(
+            script={
+                "seat1-one": [
+                    {"stop": "error", "error": "503 overloaded"},
+                    {"hang": 5, "stop": "error", "error": "503 overloaded"},
+                    {"text": verdict()},
+                ]
+            }
+        )
+        seat = members.members["seat1-one"]
+        ask = asyncio.create_task(
+            board.ask_agent("Agent1", "go", round_=1, kind="verdict", parse_kw={"mode": "review", "me": "seat1-one", "known_items": set()})
+        )
+        await _until(lambda: len(seat.rpc.calls) == 2, "the ladder's continue to be in flight")
+        await board.nudge_member("seat1-one", why="stuck in a loop")
+        outcome = await asyncio.wait_for(ask, 5)
+        return outcome, console, seat.rpc.calls
+
+    outcome, console, calls = run(main())
+    assert outcome.data is not None
+    assert len(calls) == 3, "the ask, the continue, the nudge — the error did not spend a second rung"
+    assert "stuck in a loop" in calls[2], "the nudge carries the fresh reason"
+    assert [e["reason"] for e in console.events if e["type"] == "seat_nudged"] == ["stuck in a loop"]
+    assert not [e for e in console.events if e["type"] == "provider_error_cleared"], "nothing cleared: the abort took the continue"
+
+
+def test_the_continue_waits_override_is_read_from_the_environment(monkeypatch):
+    monkeypatch.setenv("COUNCIL_CONTINUE_WAITS_S", "0.1, 0.2")
+    board, _members, _console, _ = lanes(script={})
+    assert board.continue_waits_s == (0.1, 0.2)
+
+
+@pytest.mark.parametrize("raw", ["10,not-a-number", "-5"])
+def test_an_invalid_continue_waits_override_falls_back_to_the_defaults(monkeypatch, raw):
+    """A typo in the override must not kill the run: the default waits hold, and the console says so."""
+    monkeypatch.setenv("COUNCIL_CONTINUE_WAITS_S", raw)
+    board, _members, console, _ = lanes(script={})
+    assert board.continue_waits_s == asks.CONTINUE_WAITS_S
+    assert any("COUNCIL_CONTINUE_WAITS_S" in line for line in console.lines), "the ignored override is reported, not swallowed"
+
+
+@pytest.mark.parametrize("raw", ["", "   "])
+def test_an_empty_continue_waits_override_is_an_unset_override(monkeypatch, raw):
+    """An empty value is an unset one: the defaults hold, and no override is reported as ignored."""
+    monkeypatch.setenv("COUNCIL_CONTINUE_WAITS_S", raw)
+    board, _members, console, _ = lanes(script={})
+    assert board.continue_waits_s == asks.CONTINUE_WAITS_S
+    assert not [e for e in console.events if e["type"] == "continue_waits_ignored"]
 
 
 def test_a_transport_failure_takes_the_restart_path_not_the_unusable_exit():

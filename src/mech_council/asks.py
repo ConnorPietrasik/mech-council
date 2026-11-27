@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import math
+import os
 import time
 from dataclasses import dataclass, field
 
-from .config import Council, provider_seat_pool
+from .config import Council, MemberSpec, provider_seat_pool
 from .console import Console
 from .extraction import extract
 from .members import Members
@@ -14,6 +16,9 @@ from .process import spawn
 from .prompts import common
 
 REPAIR_ASKS = 2
+#: The provider-error ladder's waits, in seconds, before each "continue" prompt.
+#: `COUNCIL_CONTINUE_WAITS_S` (comma-separated seconds) overrides them for a run.
+CONTINUE_WAITS_S = (10.0, 30.0)
 #: All members drop their queues at once, under one budget.
 ABORT_ALL_BUDGET_S = 10.0
 #: How long an aborted ask waits for the watchdog's restart to land before restarting the seat itself.
@@ -28,9 +33,35 @@ def round_field(round_: int | None) -> dict[str, int]:
     return {} if round_ is None else {"round": round_}
 
 
-def _ladder_note(nudges_spent: int, restarted: bool) -> str:
-    """What the ask's nudge-and-restart ladder spent before failing, for the AskLost message."""
+def _continue_waits(raw: str | None) -> tuple[float, ...] | None:
+    """The `COUNCIL_CONTINUE_WAITS_S` override: comma-separated non-negative seconds, one per continue rung.
+    None where the value is absent, empty or unparseable, so the defaults hold."""
+    if raw is None or not raw.strip():
+        return None
+    waits: list[float] = []
+    for part in raw.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            wait = float(part)
+        except ValueError:
+            return None
+        if not math.isfinite(wait) or wait < 0:
+            return None
+        waits.append(wait)
+    return tuple(waits) or None
+
+
+def _continues_word(n: int) -> str:
+    return "a continue" if n == 1 else f"{n} continues"
+
+
+def _ladder_note(continues_spent: int, nudges_spent: int, restarted: bool) -> str:
+    """What the ask's continue-nudge-restart ladder spent before failing, for the AskLost message."""
     spent = []
+    if continues_spent:
+        spent.append(_continues_word(continues_spent))
     if nudges_spent:
         spent.append("a nudge" if nudges_spent == 1 else f"{nudges_spent} nudges")
     if restarted:
@@ -89,6 +120,12 @@ class Lanes:
         for agent in council.agents:
             if agent.provider not in self.pools:
                 self.pools[agent.provider] = asyncio.Semaphore(max(1, provider_seat_pool(council, agent.provider)))
+        raw_waits = os.environ.get("COUNCIL_CONTINUE_WAITS_S")
+        waits = _continue_waits(raw_waits)
+        if raw_waits is not None and raw_waits.strip() and waits is None:
+            self.console.event("continue_waits_ignored", value=raw_waits)
+            self.console.say(f"COUNCIL_CONTINUE_WAITS_S {raw_waits!r} is unparseable — the default waits hold")
+        self.continue_waits_s = waits or CONTINUE_WAITS_S
         self.chair_slot = asyncio.Semaphore(1)
         #: label → file_base while an ask is in flight
         self.in_flight: dict[str, str] = {}
@@ -340,6 +377,55 @@ class Lanes:
         outcome.data = parsed
         return outcome
 
+    def _give_up(
+        self, who: str, spec: MemberSpec, round_: int | None, detail: str, spent: str, unusable: bool, prompts: int
+    ) -> AskUnusable | AskLost:
+        """The ladder's exit: the provider refusing the seat's first ask makes the seat unusable;
+        every other spent ladder is a lost ask. `spent` is the rungs the ladder spent, "" where none were."""
+        if unusable:
+            text = f"{detail} (the ladder spent {spent})" if spent else detail
+            return AskUnusable(who, spec.provider, spec.model, text, prompts)
+        text = f"{detail} (after {spent})" if spent else detail
+        return AskLost(who, spec.provider, spec.model, round_, text)
+
+    async def _continue_ladder(
+        self,
+        file_base: str,
+        detail: str,
+        *,
+        member: spawn.Member,
+        who: str,
+        label: str,
+        round_: int | None,
+        timeout: float | None,
+        outcome: Outcome,
+    ) -> tuple[Answer | None, int, str]:
+        """The provider-error rungs before the recreate: wait the blip out, then ask the same session to
+        continue — the context survives it. A replaced session never gets a continue: it has no ask to
+        continue from; an aborted one is returned to be settled as an abort. Returns (answer, continues
+        spent, detail); answer is None when the rungs are spent or the seat was replaced mid-ladder."""
+        spent = 0
+        for wait in self.continue_waits_s:
+            self.console.say(f"{who}: provider error ({detail}) — waiting {wait:g}s, then asking it to continue")
+            await asyncio.sleep(wait)
+            if self.members.members.get(file_base) is not member:
+                # the replacement landed while the ladder waited: its continue would go to a session that never had the ask
+                return None, spent, f"{detail}; the seat was replaced while the ladder waited"
+            try:
+                _rung, answer = await self._prompt(file_base, common.continue_ask(detail), timeout=timeout, label=label)
+            except (ChildGone, ProtocolError, TimeoutError, OSError) as error:
+                self._nudge_why.pop(file_base, None)
+                # the provider error is the root; the death is what ended the rung, not what replaced the story
+                return None, spent, f"{detail}; the continue died: {str(error) or type(error).__name__}"
+            outcome.prompts += 1
+            spent += 1
+            # an aborted continue settles as the interrupt, outside, where the reason is read: its error, if any, spends no rung
+            if not answer.errored or answer.aborted:
+                return answer, spent, detail
+            detail = answer.error_message or f"stopReason: {answer.stop_reason or 'error'}"
+            self.console.event("provider_error", member=label, **round_field(round_), error=detail)
+        return None, spent, detail
+
     async def _prompt_with_restart(
         self,
         file_base: str,
@@ -356,47 +442,89 @@ class Lanes:
         who = self.members.display_for(file_base)
         detail = "no answer"
         restarted = False
+        continues_spent = 0
         nudges_spent = 0
+        provider_refused = False  # the provider refused a prompt this ask spent before its first restart
+        unusable = classify_unusable and self.prompts.get(file_base, 0) == 0  # the seat had spent no prompt before this ask
         nudged_for: spawn.Member | None = None  # the member this ask already nudged: a restarted seat is a fresh session
-        for _ in (0, 1, 2):
-            first_prompt = self.prompts.get(file_base, 0) == 0
+        while True:  # one restart at most: once it has landed, the next failure gives up
             outcome.prompts += 1
+            re_ask = False  # a replacement takes the next prompt: the tail must not race it with a restart
             try:
-                member = self.members.members.get(file_base)
-                answer = await self._prompt(file_base, message, timeout=timeout, label=label)
-                # the aborted answer carries the chair's reason out; a settled one must not keep it
-                why = self._nudge_why.pop(file_base, None)
-                if answer.aborted:
-                    detail = "aborted by the watchdog"
-                    if why is not None and member is not None and nudged_for is not member:
-                        nudged_for = member
-                        nudges_spent += 1
-                        self.nudges[file_base] = self.nudges.get(file_base, 0) + 1
-                        self.console.event("seat_nudged", member=label, **round_field(round_), reason=why, attempt=outcome.prompts)
-                        self.console.say(f"{who}: the watchdog interrupted the turn — nudged ({why or 'no reason given'})")
-                        message = common.nudge_ask(why)
-                        continue
-                    if why is None and member is not None and not restarted and await self._await_replacement(file_base, member):
-                        self.console.event("ask_recontexted", member=label, **round_field(round_))
-                        self.console.say(f"{who}: the watchdog restarted the seat — re-asking the full prompt in the replacement")
-                        message = context
-                        restarted = True
-                        continue
-                    if why is not None:
-                        # the chair interrupted the same session twice: the ladder takes the restart path, carrying the second reason
-                        detail = f"aborted by the watchdog: {why or 'no reason given'}"
-                elif answer.errored:
-                    detail = answer.error_message or f"stopReason: {answer.stop_reason or 'error'}"
-                    if classify_unusable and first_prompt:
-                        raise AskUnusable(who, spec.provider, spec.model, detail, self.prompts.get(file_base, 0))
-                else:
+                member, answer = await self._prompt(file_base, message, timeout=timeout, label=label)
+                while True:
+                    # the aborted answer carries the chair's reason out; a settled one must not keep it
+                    why = self._nudge_why.pop(file_base, None)
+                    if answer.aborted:
+                        detail = "aborted by the watchdog"
+                        if why is not None and nudged_for is not member:
+                            nudged_for = member
+                            nudges_spent += 1
+                            self.nudges[file_base] = self.nudges.get(file_base, 0) + 1
+                            self.console.event("seat_nudged", member=label, **round_field(round_), reason=why, attempt=outcome.prompts)
+                            self.console.say(f"{who}: the watchdog interrupted the turn — nudged ({why or 'no reason given'})")
+                            outcome.prompts += 1
+                            member, answer = await self._prompt(file_base, common.nudge_ask(why), timeout=timeout, label=label)
+                            continue
+                        if why is None and not restarted and await self._await_replacement(file_base, member):
+                            self.console.event("ask_recontexted", member=label, **round_field(round_))
+                            self.console.say(f"{who}: the watchdog restarted the seat — re-asking the full prompt in the replacement")
+                            message = context
+                            restarted = True
+                            re_ask = True
+                            break
+                        if why is not None:
+                            # the chair interrupted the same session twice: the ladder takes the restart path, carrying the second reason
+                            detail = f"aborted by the watchdog: {why or 'no reason given'}"
+                        break
+                    if answer.errored:
+                        detail = answer.error_message or f"stopReason: {answer.stop_reason or 'error'}"
+                        self.console.event("provider_error", member=label, **round_field(round_), error=detail)
+                        if not restarted:
+                            provider_refused = True
+                            continued, continues_spent, detail = await self._continue_ladder(
+                                file_base, detail, member=member, who=who, label=label, round_=round_, timeout=timeout, outcome=outcome
+                            )
+                            if continued is not None:
+                                if not continued.aborted:
+                                    self.console.event(
+                                        "provider_error_cleared",
+                                        member=label,
+                                        **round_field(round_),
+                                        continues=continues_spent,
+                                        error=detail,
+                                    )
+                                    self.console.say(f"{who}: the provider error cleared after {_continues_word(continues_spent)}")
+                                    return continued.text
+                                answer = continued  # the watchdog took a continue: settle it as an abort
+                                continue
+                            if self.members.members.get(file_base) is not member:
+                                # the watchdog replaced the seat while the ladder waited: the replacement takes the
+                                # re-ask in full, not a second restart
+                                self.console.event("ask_recontexted", member=label, **round_field(round_))
+                                self.console.say(
+                                    f"{who}: the seat was replaced while the ladder waited — re-asking the full prompt in the replacement"
+                                )
+                                message = context
+                                restarted = True
+                                re_ask = True
+                                break
+                        break
                     return answer.text
             except (ChildGone, ProtocolError, TimeoutError, OSError) as error:
-                detail = str(error) or type(error).__name__
+                error_text = str(error) or type(error).__name__
+                if provider_refused:
+                    # the provider error is the root; a death the ladder already named is not repeated
+                    if error_text not in detail:
+                        detail = f"{detail}; {error_text}"
+                else:
+                    detail = error_text
                 self._nudge_why.pop(file_base, None)
+            if re_ask:
+                continue
             if restarted:
-                note = f"after {_ladder_note(nudges_spent, restarted)} and one re-ask"
-                raise AskLost(who, spec.provider, spec.model, round_, f"{detail} ({note})")
+                spent = f"{_ladder_note(continues_spent, nudges_spent, restarted)} and one re-ask"
+                raise self._give_up(who, spec, round_, detail, spent, unusable and provider_refused, self.prompts.get(file_base, 0))
             if nudged_for is not None:
                 self.console.event("nudge_failed", member=label, **round_field(round_), reason=detail)
                 self.console.say(f"{who}: the nudge did not take ({detail}) — one restart and one re-ask")
@@ -406,15 +534,20 @@ class Lanes:
             try:
                 await self.restart_member(file_base, why=detail)
             except Exception as restart_error:
-                raise AskLost(
-                    who, spec.provider, spec.model, round_, f"{detail}; the restart failed too: {restart_error}"
+                raise self._give_up(
+                    who,
+                    spec,
+                    round_,
+                    f"{detail}; the restart failed too: {restart_error}",
+                    "",
+                    unusable and provider_refused,
+                    self.prompts.get(file_base, 0),
                 ) from restart_error
             restarted = True
             if context != message:
                 self.console.event("ask_recontexted", member=label, **round_field(round_))
                 self.console.say(f"{who}: the restart wiped the seat's context — re-asking the full prompt, not the fragment")
                 message = context
-        raise AskLost(who, spec.provider, spec.model, round_, f"{detail} (after {_ladder_note(nudges_spent, restarted)} and one re-ask)")
 
     async def _await_replacement(self, file_base: str, old: object, *, timeout: float = REPLACEMENT_WAIT_S) -> bool:
         """A bare abort is the watchdog's pre-restart signal: it owns the restart, so wait
@@ -433,13 +566,13 @@ class Lanes:
                 return False
             await asyncio.sleep(0.05)
 
-    async def _prompt(self, file_base: str, message: str, *, timeout: float | None, label: str) -> Answer:
+    async def _prompt(self, file_base: str, message: str, *, timeout: float | None, label: str) -> tuple[spawn.Member, Answer]:
         member = self.members.members.get(file_base)
         if member is None:
             raise ChildGone(f"{label}: no live child")
         self.in_flight[label] = file_base
         try:
-            return await member.rpc.ask(message, timeout=timeout)
+            return member, await member.rpc.ask(message, timeout=timeout)
         finally:
             self.in_flight.pop(label, None)
             self.prompts[file_base] = self.prompts.get(file_base, 0) + 1

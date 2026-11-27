@@ -190,8 +190,8 @@ def test_a_terminal_on_stdin_keeps_the_default_posture(project, monkeypatch):
 
 
 def test_an_unusable_seat_leaves_only_the_minimal_report_and_a_finalized_manifest(cli, project):
-    """An `errored()` run: exits one naming the member, exactly one prompt spent, no repair and no
-    round, and three files plus a finalized manifest.
+    """An `errored()` run: exits one naming the member, the ladder's four prompts spent per seat, no
+    repair and no round, and three files plus a finalized manifest.
     """
     result = cli(["review"], cwd=project, env=dict(runs_env(project), FAKE_PI_SCRIPT=errored()), timeout=150)
     assert result.returncode == 1
@@ -201,7 +201,9 @@ def test_an_unusable_seat_leaves_only_the_minimal_report_and_a_finalized_manifes
     records = result.manifest["members"]
     seats = [record for record in records.values() if record["kind"] == "seat"]
     assert len(seats) == 2
-    assert all(record["prompts"] == 1 for record in seats), f"an unusable seat spends exactly one prompt: {[r['prompts'] for r in seats]}"
+    assert all(record["prompts"] == 4 for record in seats), f"the ladder spends its four prompts: {[r['prompts'] for r in seats]}"
+    restarts = [row for row in result.events if row["event"] == "member_restart"]
+    assert len(restarts) == 2, "the ladder recreates each dead seat before it gives up"
     chair = [record for record in records.values() if record["kind"] == "chair"][0]
     assert chair["prompts"] <= 1, "the chair is never asked to repair a dead council"
     assert result.manifest["outcome"] == "aborted"
@@ -328,19 +330,21 @@ def test_an_unknown_model_warns_on_stderr_and_the_run_goes_anyway(cli, project):
 # -------------------------------------------------------------------- The chair
 
 
-def test_a_chair_that_errors_its_first_publication_exits_one_after_one_prompt(cli, project):
-    """The chair's eager spawn: the chair's unusable shape is presented on its *publication* pass."""
+def test_a_chair_that_errors_its_first_publication_climbs_the_ladder_and_exits_one(cli, project):
+    """The chair's eager spawn: the chair's unusable shape is presented on its *publication* pass, after
+    the ladder spends its two continues and its recreate on the same dead provider."""
     script = json.dumps(
         [
             {"contains": "Phase 0", "reply": {"findings": [{"claim": "a real finding", "severity": "major", "evidence": "src/app.py:1"}]}},
             {"contains": "# Deduplicate", "stop_reason": "error", "error_message": "500 upstream unavailable"},
+            {"contains": "500 upstream unavailable", "stop_reason": "error", "error_message": "500 upstream unavailable"},
         ]
     )
     result = cli(["review"], cwd=project, env=dict(runs_env(project), FAKE_PI_SCRIPT=script), timeout=150)
     assert result.returncode == 1, result.console
     assert "chair" in result.console.lower() and "500 upstream unavailable" in result.console
     chair = [r for r in result.manifest["members"].values() if r["kind"] == "chair"][0]
-    assert chair["prompts"] == 1, f"the chair spent {chair['prompts']} prompts to be unusable"
+    assert chair["prompts"] == 4, f"the ladder spends the chair's four prompts: {chair['prompts']}"
 
 
 # ---------------------------------------------------------- Consenting to `--output`

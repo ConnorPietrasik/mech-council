@@ -354,6 +354,15 @@ def nudge_ask(why: str) -> str:
     )
 
 
+def continue_ask(detail: str) -> str:
+    """A provider failure mid-turn, in the seat's own session: the context is intact, so the seat continues."""
+    return (
+        "Your last turn ended in a model-provider failure rather than an answer"
+        f" ({detail}). Nothing you sent caused it, and your context so far is intact."
+        " Continue from where you left off and answer the ask above."
+    )
+
+
 def repair_ask(mode: str, phase: str, error: str, previous: str, human: str = "blocking") -> str:
     return "\n".join(
         [

@@ -111,6 +111,7 @@ def child_env(ground):
     env["PI_OFFLINE"] = "1"
     env["PI_SKIP_VERSION_CHECK"] = "1"
     env["COUNCIL_RUNS_DIR"] = os.path.join(ground, "canary")
+    env["COUNCIL_CONTINUE_WAITS_S"] = "0.01,0.01"  # the ladder's waits in a fraction of a second: no test pays real time
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     os.makedirs(env["PI_CODING_AGENT_DIR"], mode=0o700, exist_ok=True)
     os.makedirs(env["XDG_CONFIG_HOME"], mode=0o700, exist_ok=True)
