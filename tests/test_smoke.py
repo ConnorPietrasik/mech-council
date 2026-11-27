@@ -41,10 +41,10 @@ def _run(argv: list[str], cwd: str, env: dict, timeout: int) -> subprocess.Compl
 @pytest.mark.slow
 @pytest.mark.timeout(0)
 def test_a_real_council_reviews_the_toy_project_and_exits_zero(tmp_path):
-    """Planted bugs, 2 seats + a chair, 2 rounds, the default verbosity (quiet) → exit 0."""
+    """Planted bugs, 2 seats + a chair, 2 rounds, summary verbosity (the test reads `run.json`) → exit 0."""
     runs = str(tmp_path / "runs")
     env = no_user_config(COUNCIL_RUNS_DIR=runs)
-    result = _run(["review", "--project", TOY, "--allow-nested", "--rounds", "2"], cwd=TOY, env=env, timeout=2400)
+    result = _run(["review", "--project", TOY, "--allow-nested", "--rounds", "2", "--verbosity", "summary"], cwd=TOY, env=env, timeout=2400)
     assert result.returncode == 0, f"exit {result.returncode}\n{result.stderr[-2000:]}"
 
     run_dirs = [name for name in os.listdir(runs) if name != "sandbox"]

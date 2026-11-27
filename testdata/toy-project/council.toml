@@ -1,4 +1,5 @@
-# The smoke test's config: two seats and a chair, two rounds, the default verbosity (quiet).
+# The smoke test's config: two seats and a chair, two rounds; the test passes
+# --verbosity summary so `run.json` is written for it to read back.
 # `pi_cli` is left unset on purpose — pi discovery finds the real pi, which is the
 # point of a smoke test that spends tokens.
 

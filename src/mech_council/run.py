@@ -70,9 +70,9 @@ def _held_by(verbosity: int) -> str:
     return "verbosity `quiet` left nothing else to hold it"
 
 
-def _disk_line(run_dir: str, report_paths: list[str]) -> str:
+def _disk_line(run_dir: str, paths: list[str]) -> str:
     """What the run directory kept beyond the report, in one line."""
-    skip = {os.path.abspath(p) for p in report_paths if os.path.dirname(os.path.abspath(p)) == os.path.abspath(run_dir)}
+    skip = {os.path.abspath(p) for p in paths if os.path.dirname(os.path.abspath(p)) == os.path.abspath(run_dir)}
     total = 0
     for root, _dirs, files in os.walk(run_dir):
         for name in files:
