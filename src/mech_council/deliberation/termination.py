@@ -43,15 +43,12 @@ def evaluate(docket: Docket) -> tuple[str, str]:
     unsigned = [a for a in docket.roster if a not in docket.signoffs]
     if unsigned:
         return GO, "not everyone signed off: " + ",".join(unsigned)
-    if docket.mode == "plan":
-        if answer := _open_effective_blocking(docket):
-            return NEEDS_OUTCOME, answer
+    if answer := _open_effective_blocking(docket):
+        return NEEDS_OUTCOME, answer
     states = {item_id: derive(docket, item_id) for item_id in docket.order if not docket.items[item_id].closed}
     moving = sorted(i for i, s in states.items() if s in (DISPUTED, UNSEEN))
     if moving:
         return GO, ("disputed or unseen items: " if docket.mode == "review" else "disputed or unseen topics: ") + ",".join(moving)
-    if answer := _open_effective_blocking(docket):
-        return NEEDS_OUTCOME, answer
     if docket.mode == "plan":
         agreed, token, reason = direction_rule(docket)
         if not agreed:

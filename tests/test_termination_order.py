@@ -1,4 +1,4 @@
-"""The row order of `termination.evaluate`: each order asserted by what a reorder would change."""
+"""The row order of `termination.evaluate`, and the invariants each row rests on."""
 
 from __future__ import annotations
 
@@ -69,29 +69,31 @@ def test_a_decision_one_seat_never_signed_cannot_be_reported() -> None:
     assert termination.evaluate(review)[0] == CONSENSUS, "and the same for review, or the cases above tested the wrong row"
 
 
-def test_plan_mode_never_works_topics_under_an_escalated_premise() -> None:
-    """Plan answers a premise question before it grinds any topic; review defers the same question, on the same facts."""
+def test_an_escalated_premise_stops_the_run_in_every_mode() -> None:
+    """An unanswered effective-blocking question outranks moving work, plan and review alike: the run goes to the bar."""
     plan = _docket("plan", ["T1", "T2"])
     _two_seats_need_a_human(plan, "T1")
     assert termination.unsettled_questions(plan), "the fixture has lost the question this ordering is about"
 
     outcome, reason = termination.evaluate(plan)
     assert outcome == NEEDS_OUTCOME, f"plan worked topics under an unanswered premise question: {outcome}, {reason}"
-    assert "T1" in reason or reason.startswith("unanswered effective-blocking question")
+    assert reason.startswith("unanswered effective-blocking question")
 
     review = _docket("review", ["F1", "F2"])
     _two_seats_need_a_human(review, "F1")
-    assert termination.evaluate(review)[0] == GO, "the same facts must defer in review, or plan's row is not what is tested"
+    outcome, reason = termination.evaluate(review)
+    assert outcome == NEEDS_OUTCOME, f"review worked findings under an unanswered premise question: {outcome}, {reason}"
+    assert reason.startswith("unanswered effective-blocking question"), "the moving finding may not be the reason while the question stands"
 
 
-def test_review_settles_the_work_it_can_before_it_needs_human() -> None:
-    """Review grinds disputed and unseen items first, and the question it defers is asked anyway that same round."""
+def test_settling_the_other_work_does_not_answer_the_blocking_question() -> None:
+    """The question stands on its own item: settling the other work ends the run at the bar, not in consensus."""
     board = _docket("review", ["F1", "F2"])
     _two_seats_need_a_human(board, "F1")
-    asked_before = termination.unsettled_questions(board)
-    assert termination.blocking_questions(board), "the fixture has lost the blocking question this ordering is about"
+    assert termination.blocking_questions(board), "the fixture has lost the blocking question this test is about"
 
+    for agent in board.roster:
+        escalations.record_stance(board, item_id="F2", agent=agent, stance=AGREE, round_=2)
     outcome, reason = termination.evaluate(board)
-    assert outcome == GO, f"review ended the run over a question instead of settling F2: {outcome}, {reason}"
-    assert "F2" in reason
-    assert termination.unsettled_questions(board) == asked_before, "settling F2 must not silently answer the standing question"
+    assert outcome == NEEDS_OUTCOME, f"settling F2 answered the question on F1: {outcome}, {reason}"
+    assert termination.unsettled_questions(board), "the question must still stand for the bar"
