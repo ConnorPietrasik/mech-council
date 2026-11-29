@@ -39,6 +39,7 @@ from .state import (
     ANSWERED,
     ASKED,
     CHAIR_ID,
+    CONVERGED_PARKED,
     DECLINED,
     DISAGREE,
     GO,
@@ -59,7 +60,7 @@ from .state import (
     normalize_text,
     one_line,
 )
-from .termination import evaluate
+from .termination import evaluate, parked_items
 
 
 @dataclass
@@ -1034,13 +1035,20 @@ class Engine:
         if action != GO:
             self.emit("termination", outcome=action, reason=reason, round=round_)
             return action
+        parked = parked_items(self.docket)
         if stale:
-            self.emit("termination", outcome=STALEMATE, reason="two consecutive rounds with no movement", round=round_)
-            return STALEMATE
+            outcome, why = STALEMATE, "two consecutive rounds with no movement"
+            if parked:
+                outcome, why = CONVERGED_PARKED, why + f"; every open item is parked: {', '.join(parked)}"
+            self.emit("termination", outcome=outcome, reason=why, round=round_, parked=parked)
+            return outcome
         if round_ >= self._ceiling:
             unasked = self._mark_unasked()
-            self.emit("termination", outcome=ROUND_LIMIT, reason=f"round limit ({self._ceiling}) reached", round=round_, unasked=unasked)
-            return ROUND_LIMIT
+            outcome, why = ROUND_LIMIT, f"round limit ({self._ceiling}) reached"
+            if parked:
+                outcome, why = CONVERGED_PARKED, why + f"; every open item is parked: {', '.join(parked)}"
+            self.emit("termination", outcome=outcome, reason=why, round=round_, unasked=unasked, parked=parked)
+            return outcome
         self.emit("round_continue", round=round_, reason=reason)
         return GO
 

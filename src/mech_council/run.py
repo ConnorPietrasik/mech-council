@@ -27,6 +27,7 @@ from .deliberation.implement import Implement
 from .deliberation.state import (
     ABORTED,
     CONSENSUS,
+    CONVERGED_PARKED,
     FIXED,
     IMPLEMENTED,
     NEEDS_OUTCOME,
@@ -58,7 +59,18 @@ from .stdin import LineReader
 from .watchdog import Watchdog
 
 EXIT_OK, EXIT_ABORT = 0, 1
-RESULTS = (CONSENSUS, UNVETTED, NEEDS_OUTCOME, STALEMATE, ROUND_LIMIT, IMPLEMENTED, PARTIAL, FIXED, NOTHING_TO_FIX)
+RESULTS = (
+    CONSENSUS,
+    UNVETTED,
+    NEEDS_OUTCOME,
+    STALEMATE,
+    ROUND_LIMIT,
+    CONVERGED_PARKED,
+    IMPLEMENTED,
+    PARTIAL,
+    FIXED,
+    NOTHING_TO_FIX,
+)
 
 
 def _held_by(verbosity: int) -> str:
@@ -140,6 +152,7 @@ async def orchestrate(launch, sandbox) -> int:
     )
     transcripts = Transcripts(run_dir, "full" if council.verbosity >= FULL else "off")
     outcome, aborted = ABORTED, ""
+    term: dict = {}  # the fields of the run's termination event, as its emitter saw them
     report, markdown_text = "", ""
     keep_record = False  # whether the run keeps the deliberation record; settled once, in the finally
     members: Members | None = None
@@ -191,6 +204,8 @@ async def orchestrate(launch, sandbox) -> int:
 
     def run_json_extra() -> dict:
         extra: dict = {}
+        if outcome == CONVERGED_PARKED and (parked := term.get("parked")):
+            extra["parked"] = parked
         if aborted:
             extra["aborted_reason"] = aborted
         if brake.at is not None:
@@ -238,6 +253,7 @@ async def orchestrate(launch, sandbox) -> int:
             brake.at,
             report_at=launch.output_path,
             keep_record=keep_record,
+            parked=(term.get("parked") or []) if outcome == CONVERGED_PARKED else [],
             sink_claim=transcripts.sink_claim(),
             transcript_bytes=transcripts.bytes_written,
             stderr_bytes=transcripts.stderr_bytes,
@@ -279,7 +295,7 @@ async def orchestrate(launch, sandbox) -> int:
                 else:
                     # --plan: no planning crew is convened, so the builders are up from the start
                     await builder.start(seats=True)
-                outcome = await _implement_deliberate(crews, console, brake, docket, plan_file=launch.plan_file)
+                outcome = await _implement_deliberate(crews, console, brake, docket, plan_file=launch.plan_file, term=term)
             else:
                 review = crews.get("review")
                 if review is not None:
@@ -289,7 +305,7 @@ async def orchestrate(launch, sandbox) -> int:
                 else:
                     # --review-file: no review crew is convened, so the builders are up from the start
                     await builder.start(seats=True)
-                outcome = await _fix_deliberate(crews, console, brake, docket, review_file=launch.review_file)
+                outcome = await _fix_deliberate(crews, console, brake, docket, review_file=launch.review_file, term=term)
         else:
             members = Members(
                 council=council,
@@ -302,7 +318,7 @@ async def orchestrate(launch, sandbox) -> int:
             )
             await members.start_all()
             lanes = Lanes(council, members, console)
-            outcome = await _deliberate(council, members, console, brake, lanes, docket)
+            outcome = await _deliberate(council, members, console, brake, lanes, docket, term)
     except (Abort, AskUnusable, ChairUnusable, MemberGone) as failure:
         aborted, outcome = str(failure), ABORTED
         console.say(aborted)
@@ -401,7 +417,7 @@ def _roster(council: Council) -> str:
     return " · ".join(shown)
 
 
-async def _deliberate(council: Council, members: Members, console: Console, brake: Brake, lanes: Lanes, docket: Docket) -> str:
+async def _deliberate(council: Council, members: Members, console: Console, brake: Brake, lanes: Lanes, docket: Docket, term: dict) -> str:
     names = council.roster_names
     brief = Brief(mode=council.mode, project=council.project, in_place=council.in_place, human=council.human)
     chair = Chair(council, lanes, console, brief)
@@ -421,7 +437,7 @@ async def _deliberate(council: Council, members: Members, console: Console, brak
         max_rounds=council.max_rounds,
         grace_rounds=council.grace_rounds,
         names=names,
-        emit=_emitter(console, names, council.human, council.verbosity),
+        emit=_emitter(console, names, council.human, council.verbosity, term),
     )
     watchdog = Watchdog(council=council, lanes=lanes, chair=chair, console=console)
     watchdog.start()
@@ -455,7 +471,7 @@ async def _build_deliberate(
         await crews.lanes().abort_all()
 
 
-async def _implement_deliberate(crews: Crews, console: Console, brake: Brake, docket: Docket, *, plan_file: str) -> str:
+async def _implement_deliberate(crews: Crews, console: Console, brake: Brake, docket: Docket, *, plan_file: str, term: dict) -> str:
     """The implement run: the orchestrator over the crews, with the watchdog on the run's chair."""
     return await _build_deliberate(
         crews,
@@ -468,12 +484,12 @@ async def _implement_deliberate(crews: Crews, console: Console, brake: Brake, do
             checkpoint=checkpoint,
             console=console,
             plan_file=plan_file,
-            emit=_emitter(console, crews.names(), crews["builder"].council.human, crews["builder"].council.verbosity),
+            emit=_emitter(console, crews.names(), crews["builder"].council.human, crews["builder"].council.verbosity, term),
         ),
     )
 
 
-async def _fix_deliberate(crews: Crews, console: Console, brake: Brake, docket: Docket, *, review_file: str) -> str:
+async def _fix_deliberate(crews: Crews, console: Console, brake: Brake, docket: Docket, *, review_file: str, term: dict) -> str:
     """The fix run: the orchestrator over the crews, with the watchdog on the run's chair."""
     return await _build_deliberate(
         crews,
@@ -486,7 +502,7 @@ async def _fix_deliberate(crews: Crews, console: Console, brake: Brake, docket: 
             checkpoint=checkpoint,
             console=console,
             review_file=review_file,
-            emit=_emitter(console, crews.names(), crews["builder"].council.human, crews["builder"].council.verbosity),
+            emit=_emitter(console, crews.names(), crews["builder"].council.human, crews["builder"].council.verbosity, term),
         ),
     )
 
@@ -529,12 +545,14 @@ def _messenger(lanes: Lanes):
     return send
 
 
-def _emitter(console: Console, names: dict[str, str], human: str, verbosity: int):
+def _emitter(console: Console, names: dict[str, str], human: str, verbosity: int, term: dict):
     # per-item churn: the event stream takes it at every verbosity, the log line only at debug
     debug_events = ("item_closed", "item_reopened")
 
     def emit(name: str, **fields) -> None:
         fields = {key: value for key, value in fields.items() if not callable(value)}
+        if name == "termination":
+            term.update(fields)
         console.event(name, **fields)
         if verbosity < DEBUG and name in debug_events:
             return
@@ -752,6 +770,7 @@ def _report(
     *,
     keep_record: bool = False,
     report_at: str = "",
+    parked: list[str] | None = None,
     sink_claim: str = "",
     transcript_bytes: int = 0,
     stderr_bytes: int = 0,
@@ -786,6 +805,7 @@ def _report(
             report_html_path=paths[files.index(html_file)] if report_at and html_file and html_file != files[0] else "",
             companion_name=record_name,
             companion_written=keep_record,
+            parked=parked or [],
             sink_claim=sink_claim,
             transcript_bytes=transcript_bytes,
             stderr_bytes=stderr_bytes,
@@ -928,6 +948,7 @@ def _report_context(
     report_html_path: str = "",
     companion_name: str = "",
     companion_written: bool = False,
+    parked: list[str] | None = None,
     sink_claim: str = "",
     transcript_bytes: int = 0,
     stderr_bytes: int = 0,
@@ -981,6 +1002,7 @@ def _report_context(
         companion_written=companion_written,
         goal=council.goal,
         aborted_reason=aborted,
+        parked=parked or [],
         captions=(_implement_captions(manifest) if docket is not None and docket.mode in ("implement", "fix") else council.roster_names),
         interrupted=interrupted,
         docket_execution=docket.execution if (docket is not None and docket.mode in ("implement", "fix")) else None,

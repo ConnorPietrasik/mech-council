@@ -211,15 +211,19 @@ def test_item_events_are_recorded_at_every_verbosity_and_printed_only_at_debug()
 
     for verbosity in (0, SUMMARY):
         console = Console(stream=io.StringIO(), verbosity=verbosity)
-        _emitter(console, {}, "human", verbosity)("item_closed", id="F1", disposition="agreed", round=2)
+        _emitter(console, {}, "human", verbosity, {})("item_closed", id="F1", disposition="agreed", round=2)
         assert [r["event"] for r in console.events()] == ["item_closed"], verbosity
         assert [line for line in console.lines if not line.startswith("[event]")] == [], verbosity
     console = Console(stream=io.StringIO(), verbosity=DEBUG)
-    _emitter(console, {"Agent2": "Senior"}, "human", DEBUG)(
+    _emitter(console, {"Agent2": "Senior"}, "human", DEBUG, {})(
         "item_reopened", id="F1", prior_disposition="agreed", prior_round=1, challenger="Agent2", reason="cited evidence", round=2
     )
     assert [r["event"] for r in console.events()] == ["item_reopened"]
     assert [line for line in console.lines if not line.startswith("[event]")], "at debug the reopen prints a summary line"
+    term: dict = {}
+    fields = {"outcome": "converged_parked", "reason": "the park", "round": 2, "parked": ["F1"]}
+    _emitter(console, {}, "human", DEBUG, term)("termination", **fields)
+    assert term == fields, "the termination event lands in the sink as emitted"
 
 
 def test_an_item_spends_its_challenge_budget_and_the_closure_stands():
@@ -374,6 +378,20 @@ def test_escalation_states_and_the_effective_class():
     escalations.stop_for(docket, qid=question.id, agent="Agent2", round_=1)
     assert escalations.effective_class(docket, question) == "blocking"
     assert termination.blocking_questions(docket) == [question]
+
+
+def test_parked_items_parks_all_or_nothing_on_the_standing_holds():
+    docket = docket_with(3, items=3)
+    assert termination.parked_items(docket) == [], "nothing is held"
+    stance(docket, "F1", "Agent1", NEEDS_HUMAN)
+    assert termination.parked_items(docket) == [], "F2 and F3 are still work, so the council has not parked"
+    stance(docket, "F2", "Agent1", NEEDS_HUMAN)
+    stance(docket, "F3", "Agent2", NEEDS_HUMAN)
+    assert termination.parked_items(docket) == ["F1", "F2", "F3"], "every open item a standing hold"
+    docket.items["F3"].disposition, docket.items["F3"].closed_round = AGREED, 2
+    assert termination.parked_items(docket) == ["F1", "F2"], "a closed item is off the docket; the rest are all held"
+    stance(docket, "F2", "Agent1", AGREE)
+    assert termination.parked_items(docket) == [], "a seat that stances away releases the hold"
 
 
 def test_the_split_ask_blocks_only_while_the_split_it_reported_stands():

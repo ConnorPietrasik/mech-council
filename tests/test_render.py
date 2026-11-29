@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import re
 
-from mech_council.deliberation import dispositions, escalations, state
+from mech_council.deliberation import dispositions, escalations, state, termination
 from mech_council.prompts.implement import RECORD_HEADINGS
 from mech_council.render import docket as docket_render
-from mech_council.render import markdown, preview, report_fix, report_implement, report_plan, report_review
+from mech_council.render import json_report, markdown, preview, report_fix, report_implement, report_plan, report_review
 from mech_council.render.context import Interrupted, ReportContext, RosterRow, minimal_report
 from mech_council.render.doc import T, Table
 
@@ -217,6 +217,38 @@ def test_every_bucket_lands_where_the_spec_puts_it():
     assert text.index("## Disputed findings") < disputed_line
     assert text.index("## Never vetted") < unseen_line
     assert "F3" in text[text.index("## Never vetted") :]
+
+
+def test_the_converged_parked_header_names_the_parked_items():
+    docket = build()
+    item(docket, "F1", "a hold", raised=("Agent1",))
+    item(docket, "F8", "another hold", raised=("Agent1",))
+    for entry in (docket.items["F1"], docket.items["F8"]):
+        stance(docket, entry.id, "Agent1", state.NEEDS_HUMAN, note="the owner's call")
+        for agent in docket.roster:
+            if agent != "Agent1":
+                stance(docket, entry.id, agent, state.AGREE)
+    parked = termination.parked_items(docket)
+    assert parked == ["F1", "F8"], "the two standing holds are the park"
+    text = report_review.render(docket, context(outcome="converged_parked", human="none", parked=parked))
+    header = text.split("\n## ")[0]
+    assert "outcome: **converged_parked**" in header and "parked on: `F1, F8`" in header
+    plain_header = report_review.render(docket, context()).split("\n## ")[0]
+    assert "parked on" not in plain_header, "an outcome without a park prints no parked line"
+
+
+def test_the_json_run_carries_the_parked_items():
+    docket = build()
+    item(docket, "F1", "a hold", raised=("Agent1",))
+    item(docket, "F8", "another hold", raised=("Agent1",))
+    for entry in (docket.items["F1"], docket.items["F8"]):
+        stance(docket, entry.id, "Agent1", state.NEEDS_HUMAN, note="the owner's call")
+        for agent in docket.roster:
+            if agent != "Agent1":
+                stance(docket, entry.id, agent, state.AGREE)
+    out = json_report.build(docket, context(outcome="converged_parked", human="none", parked=termination.parked_items(docket)))
+    assert out["run"]["outcome"] == "converged_parked" and out["run"]["parked"] == ["F1", "F8"]
+    assert "parked" not in json_report.build(docket, context())["run"], "no park, no key"
 
 
 def test_a_split_item_is_reported_as_a_split_not_a_consensus():

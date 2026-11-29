@@ -66,6 +66,8 @@ def build(docket: Docket | None, context: ReportContext, *, reason: str = "") ->
         return out
     if context.aborted_reason:
         out["run"]["aborted_reason"] = context.aborted_reason
+    if context.parked:
+        out["run"]["parked"] = context.parked
     out["items"] = [_item(docket, item_id) for item_id in docket.order]
     out["item_aliases"] = [[old, docket.resolve_item(new)] for old, new in docket.item_aliases.items()]
     out["questions"] = [_question(docket, qid) for qid in docket.question_order]

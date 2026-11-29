@@ -820,7 +820,9 @@ def test_a_seat_standing_by_its_ask_moves_nothing_on_the_docket():
         return outcome, built, records
 
     outcome, built, records = asyncio.run(main())
-    assert outcome == "stalemate" and built.docket.question_order == ["H1"], "one ask, re-filed until the council stalled on it"
+    assert outcome == "converged_parked" and built.docket.question_order == ["H1"], "one ask, re-filed until the council stalled on it"
+    termination = next(record for record in records if record["event"] == "termination")
+    assert termination["parked"] == ["F1"], "the stall is a park, and the report names what is parked"
     rounds = [record["round"] for record in records if record["event"] == "question_updated"]
     assert rounds == [1], f"round 1 gave the entry its context and menu; rounds 2 and 3 changed nothing, and said {rounds}"
 
@@ -3706,3 +3708,38 @@ def test_the_none_run_does_not_mark_a_seconded_ask_held_back():
     assert outcome == "consensus"
     markers = built.docket.questions["H1"].markers
     assert NO_HUMAN in markers and not set(HELD_BACK) & set(markers), "the seconded ask is never shown, but never held back either"
+
+
+def test_the_none_run_ends_converged_parked_when_only_holds_are_left():
+    """Unattended, every open item a hold, the docket still moving: the limit ends the run
+    converged_parked naming the holds, not as a failure to converge."""
+    import asyncio
+
+    def reply(ask):
+        if ask.phase == "phase0":
+            return payload(findings=[{"claim": "a bug"}] if ask.who == "Agent1" else [])
+        if ask.kind == "merge":
+            return {"groups": []}
+        if ask.who == "Agent1":
+            return payload(
+                positions=[{"item": item, "stance": "needs_human", "note": "which tenant?"} for item in shown_items(ask.text)],
+                human_input=[{"question": "which tenant owns the key?", "item": "F1"}],
+                signoff=False,
+            )
+        if ask.who == "Agent2" and ask.round >= 2:
+            # a fresh peer answer every round keeps the docket moving, so the limit — not a stall — ends it
+            return stance_all(ask, "agree", answer_question=[{"id": "H1", "answer": f"measured in round {ask.round}: shared"}])
+        return stance_all(ask, "agree")
+
+    async def main():
+        built, port, records = engine(reply=reply, human="none", max_rounds=3)
+        outcome = await built.run()
+        return outcome, built, port, records
+
+    outcome, built, port, records = asyncio.run(main())
+    assert outcome == "converged_parked" and built.docket.round == 3
+    termination = next(record for record in records if record["event"] == "termination")
+    assert termination["outcome"] == "converged_parked" and termination["parked"] == ["F1"], "the park is named, not the round count"
+    assert termination["unasked"] == [], "a held-back ask is marked why it was never shown, not unasked"
+    assert built.docket.items["F1"].disposition == "open" and built.docket.standing_escalations("F1"), "the hold stands"
+    assert all(not c["waiting"] for c in port.checkpoints), "a run with no human never waits"

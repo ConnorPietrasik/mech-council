@@ -13,6 +13,8 @@ ASKED, ANSWERED, SKIPPED = "asked", "answered", "skipped"
 RETRACTED = "retracted"
 
 CONSENSUS, NEEDS_OUTCOME, STALEMATE, ROUND_LIMIT, ABORTED = ("consensus", "needs_human", "stalemate", "round_limit_reached", "aborted")
+#: every open item is held by a standing needs_human escalation: the council is done, the rest is the owner's
+CONVERGED_PARKED = "converged_parked"
 #: everyone signed off and nothing is disputed, but an open item reached no disposition: a result, not an agreement
 UNVETTED = "unvetted"
 

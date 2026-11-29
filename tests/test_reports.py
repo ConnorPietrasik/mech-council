@@ -28,6 +28,31 @@ SCRIPT = json.dumps(
     ]
 )
 
+#: Both seats hold every finding and sign off nothing: the council parks its docket and stops.
+PARKED_SCRIPT = json.dumps(
+    [
+        {
+            "contains": "Phase 0",
+            "reply": {
+                "findings": [{"claim": "the fake sees a bug", "severity": "major", "evidence": "fake_pi.py:1"}],
+                "open_questions": [],
+            },
+        },
+        {
+            "contains": "Round ",
+            "index": 1,
+            "reply": {
+                "positions": [
+                    {"id": "F1", "stance": "needs_human", "note": "the owner's call"},
+                    {"id": "F2", "stance": "needs_human", "note": "the owner's call"},
+                ],
+                "human_input": [{"question": "which tenant owns the key?", "item": "F1"}],
+                "signoff": False,
+            },
+        },
+    ]
+)
+
 
 def runs_env(project: str) -> dict:
     return {"COUNCIL_RUNS_DIR": os.path.join(os.path.dirname(project), "runs")}
@@ -39,6 +64,16 @@ def finished(cli, project):
     write_project_config(project, DEFAULT_CONFIG.format(pi_cli=FAKE_PI).replace('verbosity = "debug"', 'verbosity = "full"'))
     env = dict(runs_env(project), FAKE_PI_SCRIPT=SCRIPT)
     result = cli(["review", "--human", "blocking"], cwd=project, stdin="\n", env=env, timeout=200)
+    assert result.returncode == 0, result.console
+    return result
+
+
+@pytest.fixture
+def parked_run(cli, project):
+    """An unattended run whose seats hold every finding: it ends converged_parked."""
+    write_project_config(project, DEFAULT_CONFIG.format(pi_cli=FAKE_PI))
+    env = dict(runs_env(project), FAKE_PI_SCRIPT=PARKED_SCRIPT)
+    result = cli(["review", "--human", "none"], cwd=project, stdin="\n", env=env, timeout=200)
     assert result.returncode == 0, result.console
     return result
 
@@ -71,6 +106,18 @@ def test_run_json_carries_every_field_of_its_two_phases(finished):
     assert manifest["outcome"] == "consensus"
     assert manifest["report"].endswith("report.md")
     assert manifest["survivor_pids"] == [] and manifest["survivor_ns"] == []
+
+
+def test_the_parked_run_names_the_park_in_the_manifest_the_events_and_the_header(parked_run):
+    """One park, three surfaces: run.json, the termination event and the report's header name the same items."""
+    manifest = parked_run.manifest
+    assert manifest["outcome"] == "converged_parked"
+    assert manifest["parked"] == ["F1", "F2"]
+    termination = next(record for record in parked_run.events if record["event"] == "termination")
+    assert termination["outcome"] == "converged_parked" and termination["parked"] == ["F1", "F2"]
+    header = parked_run.report().split("\n## ")[0]
+    assert "outcome: **converged_parked**" in header
+    assert "parked on: `F1, F2`" in header
 
 
 def test_run_json_records_the_per_member_identity_the_sweep_and_report_need(finished):

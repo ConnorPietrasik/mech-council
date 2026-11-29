@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from .dispositions import derive
 from .escalations import effective_class, held_back
-from .state import ASKED, CONSENSUS, DECLINED, DISPUTED, GO, NEEDS_OUTCOME, SKIPPED, UNHEARD, UNSEEN, UNVETTED, Docket
+from .state import ASKED, CONSENSUS, DECLINED, DISPUTED, GO, HUMAN, NEEDS_OUTCOME, SKIPPED, UNHEARD, UNSEEN, UNVETTED, Docket
 
 
 def unsettled_questions(docket: Docket) -> list:
@@ -22,6 +22,15 @@ def declined_blocking(docket: Docket) -> list:
     return [
         q for q in (docket.questions[i] for i in docket.question_order) if q.state == SKIPPED and effective_class(docket, q) == "blocking"
     ]
+
+
+def parked_items(docket: Docket) -> list[str]:
+    """The open items the council has parked: every one held by a standing needs_human escalation.
+    Empty when any open item is still work — then the council has not parked."""
+    open_ids = [i for i in docket.order if not docket.items[i].closed]
+    if not open_ids or any(derive(docket, i) != HUMAN for i in open_ids):
+        return []
+    return open_ids
 
 
 def direction_rule(docket: Docket) -> tuple[bool, str | None, str]:

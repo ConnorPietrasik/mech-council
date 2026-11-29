@@ -18,6 +18,7 @@ OUTCOME_CLASS = {
     "unvetted": "info",
     "needs_human": "warn",
     "stalemate": "warn",
+    "converged_parked": "warn",
     "partial": "warn",
     "round_limit_reached": "muted",
     "aborted": "bad",

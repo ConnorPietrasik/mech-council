@@ -70,6 +70,8 @@ class ReportContext:
     companion_written: bool = False
     goal: str | None = None
     aborted_reason: str = ""
+    #: the items the run parked, when it ended converged_parked
+    parked: list[str] = field(default_factory=list)
     verbosity: int = 0  # what the run directory kept beyond the report
     captions: dict[str, str] = field(default_factory=dict)
     interrupted: Interrupted | None = None
@@ -83,6 +85,7 @@ class ReportContext:
             ("project", T((self.project, "code"))),
             ("config", T((self.config_path, "code"), " · council ", (self.council, "code"), lineage)),
             ("mode", T(self.mode, " · outcome: ", (self.outcome, "bold"), f" · rounds: {self.rounds}")),
+            *([("parked on", T((", ".join(self.parked), "code")))] if self.parked else []),
             ("date", T(self.date)),
         ]
         if self.in_place:
