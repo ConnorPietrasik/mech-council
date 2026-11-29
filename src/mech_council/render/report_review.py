@@ -96,8 +96,14 @@ def _consensus(docket: Docket, items: list[Item], context: ReportContext) -> lis
         acceptors = [a for a in docket.roster if (r := docket.stance(item.id, a)) and r.stance == AGREE]
         declined = [a for a in docket.roster if (r := docket.stance(item.id, a)) and r.declined]
         abstainers = [
-            a for a in docket.roster if (r := docket.stance(item.id, a)) and not r.declined and r.stance in (ABSTAIN, NEEDS_HUMAN)
+            a for a in docket.roster if (r := docket.stance(item.id, a)) and not r.declined and r.stance == ABSTAIN
         ]
+        # a hold is a refusal to sign, not a failure to vet; a refused challenge leaves it standing on a closed item
+        holders = [
+            a for a in docket.roster if (r := docket.stance(item.id, a)) and not r.declined and r.stance == NEEDS_HUMAN
+        ]
+        lapsed = [a for a in holders if not docket.is_standing(item.id, a)]
+        standing = [a for a in holders if docket.is_standing(item.id, a)]
         group: list[Block] = [Heading(3, T(f"{item.id} · {item.severity} · {item.claim}"))]
         if item.detail.strip():  # an empty detail must not print a stray line
             group.append(Paragraph(T(item.detail), wrapped=True))
@@ -119,6 +125,10 @@ def _consensus(docket: Docket, items: list[Item], context: ReportContext) -> lis
             out.append(ListItem(T(("declined", "bold"), f" — the run asked and was not answered: {_names(declined, context)}")))
         if abstainers:
             out.append(ListItem(T("not vetted by: ", _names(abstainers, context))))
+        if lapsed:
+            out.append(ListItem(T("held, no longer standing: ", _names(lapsed, context))))
+        if standing:
+            out.append(ListItem(T("held, still standing: ", _names(standing, context))))
         out.append(ListItem(T(f"closed: {item.disposition} in round {item.closed_round}")))
         for question in _questions_on(docket, item, (SKIPPED, "unasked", "unanswered", NO_HUMAN)):
             said = (
@@ -160,8 +170,9 @@ def _not_fully_vetted(docket: Docket, items: list[Item], context: ReportContext)
             tag = T(" ", ("declined", "code")) if record.declined else T()
             who = f"{caption(agent, context.captions)}: {record.stance} (round {record.round})"
             out.append(ListItem(T(who, tag, *([T(f" — {record.note}")] if record.note else []))))
-        not_vetted = [a for a in docket.roster if (r := docket.stance(item.id, a)) is None or r.stance != AGREE]
-        out.append(ListItem(T("not vetted by: ", _names(not_vetted, context))))
+        if state != HUMAN:  # a held item names its holders on its standing-question lines; "not vetted" mislabels a refusal to close
+            not_vetted = [a for a in docket.roster if (r := docket.stance(item.id, a)) is None or r.stance != AGREE]
+            out.append(ListItem(T("not vetted by: ", _names(not_vetted, context))))
         for escalation in docket.standing_escalations(item.id):
             question = docket.questions.get(escalation.question_id)
             if question:

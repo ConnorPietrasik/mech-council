@@ -316,6 +316,46 @@ def test_an_item_every_seat_declined_is_reported_as_a_decline_not_a_miss():
     assert "Every item reached every seat" in text, "nothing was unseen"
 
 
+def test_a_held_item_names_its_holders_instead_of_listing_them_as_not_vetted():
+    docket = build()
+    item(docket, "F1", "a lane rule the owner must pick")
+    stance(docket, "F1", "Agent1", state.NEEDS_HUMAN, note="the owner's call")
+    stance(docket, "F1", "Agent2", state.NEEDS_HUMAN, note="the same question")
+    stance(docket, "F1", "Agent3", state.AGREE)
+    text = report_review.render(docket, context())
+    heard = text[text.index("## Not fully vetted") : text.index("## Disputed")]
+    assert "standing question H1 from Metic (Agent1)" in heard, "the holder is named by the standing question they raised"
+    assert "standing question H1 from Senior (Agent2)" in heard, "the holder is named by the standing question they raised"
+    assert "not vetted by" not in heard, "a refusal to close is not a failure to vet"
+
+
+def test_a_lapsed_hold_on_an_agreed_item_is_named_but_not_listed_as_not_vetted():
+    docket = build()
+    entry = item(docket, "F1", "a settled claim")
+    entry.disposition, entry.closed_round = state.AGREED, 2
+    stance(docket, "F1", "Agent1", state.NEEDS_HUMAN, note="the owner's call")
+    for agent in ("Agent2", "Agent3"):
+        stance(docket, "F1", agent, state.AGREE)
+    escalations.demote(docket.escalations[("F1", "Agent1")], 2)
+    finding = section(report_review.render(docket, context()), "Consensus findings")
+    assert "Metic (Agent1)" in finding, "the lapsed holder is still named"
+    assert "not vetted by" not in finding, "a hold that no longer stands is not a failure to vet"
+
+
+def test_a_hold_a_refused_challenge_left_standing_is_not_reported_as_lapsed():
+    """A challenger whose needs_human ran out of reopens keeps a standing escalation on the closed item."""
+    docket = build()
+    entry = item(docket, "F1", "a settled claim")
+    entry.disposition, entry.closed_round = state.AGREED, 5
+    entry.reopen_count = dispositions.MAX_REOPENS
+    for agent in ("Agent1", "Agent2"):
+        stance(docket, "F1", agent, state.AGREE)
+    stance(docket, "F1", "Agent3", state.NEEDS_HUMAN, note="the owner's call")
+    finding = section(report_review.render(docket, context()), "Consensus findings")
+    assert "held, still standing: Coworker (Agent3)" in finding, "the escalation stands, so the hold is not lapsed"
+    assert "no longer standing" not in finding
+
+
 def test_the_docket_keeps_an_unbacked_ask_where_a_seat_can_back_it():
     docket = build()
     escalations.raise_question(docket, text="which palette?", asker="Agent1", item_id=None, blocking=False, round_=1)

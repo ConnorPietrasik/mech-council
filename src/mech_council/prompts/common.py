@@ -91,6 +91,11 @@ def escalation(human: str) -> str:
 - `human_input` entries ask. Naming an item says what the ask is about; it does **not**
   escalate it, hold it open, or stop the run. Only the stance `needs_human` says you will not
   sign that item off, and a peer can challenge you to defend.
+- `needs_human` is a verdict as well as a punt: "as filed this is not a defect — it is a
+  question for the human" is said by stancing the item `needs_human` and putting the correction
+  in the stance's note — the hold is how a seat says *it is a question, not a defect*. `agree`
+  endorses the item as filed and is not a stance for a seat to take on an item its own note
+  refutes; a `disagree` on the item drops the seat's hold on it.
 - An ask is a proposal to the council, not a message to the human. It reaches them only once
   a **second seat backs it** with `second: ["H1"]`; an unbacked ask is reported and never
   asked. Back the ones you would act on and leave the rest alone.
