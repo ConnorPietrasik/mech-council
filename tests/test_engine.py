@@ -683,7 +683,10 @@ def test_a_phase_0_one_liner_the_seat_later_escalates_still_stops_the_run():
     opened = next(r for r in records if r["event"] == "human_checkpoint" and r["round"] == 0)
     assert opened["ask_set"] == [] and not opened["waited"], "one seat asking over no item puts nothing in front of the human"
     waited = {c["round"]: c["waiting"] for c in port.checkpoints}
-    assert waited[1] and waited[2], "once a majority escalates it on the item, the run stops and asks"
+    assert waited[1], "once a majority escalates it on the item, the run stops and asks"
+    assert 2 not in waited, "the human was asked and never answered, so the run ends at the bar"
+    termination = next(r for r in records if r["event"] == "termination")
+    assert termination["outcome"] == "needs_human"
 
 
 def test_an_answer_that_took_an_option_records_the_line_it_took():
@@ -1172,7 +1175,7 @@ def test_dropping_an_ask_leaves_the_hold_and_the_item_exactly_where_they_were():
 
     outcome, built, port, records = asyncio.run(main())
     question = built.docket.questions["H1"]
-    assert outcome == "consensus", "one seat holding an item below the stop bar ends nothing"
+    assert outcome == "converged_parked", "the hold is below the stop bar: nothing is put to the human, but the park is still the outcome"
     assert (question.state, question.retracted_by) == ("withdrawn", "Agent1")
     assert built.docket.is_standing("F1", "Agent1") and derive(built.docket, "F1") == HUMAN
     assert not built.docket.items["F1"].closed, "the item waits on the seat's own stance, not on its ask"
@@ -1191,10 +1194,13 @@ def test_the_ask_a_hold_raised_goes_when_the_seat_lets_go_of_the_item():
         if ask.round == 1 and ask.who in ("Agent1", "Agent2"):
             return payload(
                 positions=[{"item": "F1", "stance": "needs_human", "note": "which tenant owns the key?"}],
-                human_input=[{"question": "which tenant owns the key?", "item": "F1", "blocking": True}],
+                human_input=[{"question": "which tenant owns the key?", "item": "F1"}],
                 backing="no_preference",
                 signoff=False,
             )
+        if ask.who == "Agent3" and ask.round == 1:
+            # open work that is not parked: keeps the run alive while the hold stands
+            return stance_all(ask, "agree", new_items=[{"claim": "the cache ignores tenants too", "evidence": "cache.py:7"}])
         return stance_all(ask, "agree")
 
     async def main():
@@ -1203,7 +1209,7 @@ def test_the_ask_a_hold_raised_goes_when_the_seat_lets_go_of_the_item():
 
     outcome, built, port, records = asyncio.run(main())
     question = built.docket.questions["H1"]
-    assert any(c["waiting"] and c["ask_set"] == ["H1"] for c in port.checkpoints), "while both seats hold F1 the human is asked"
+    assert not any(c["waiting"] for c in port.checkpoints), "no declared stop reaches the bar of two, so the run never waits"
     assert outcome == "consensus" and built.docket.items["F1"].closed, "round 2: both worked it out from the workspace"
     assert (question.state, question.askers) == ("withdrawn", []), "each release took its ask with it"
     assert not any(c["round"] == 2 and "H1" in c["ask_set"] for c in port.checkpoints), "the settled item is not put to the human"
@@ -1455,7 +1461,7 @@ def test_the_pass_before_the_report_opens_no_hold_and_moves_none():
         return await built.run(), built, records
 
     outcome, built, records = asyncio.run(main())
-    assert outcome == "consensus"
+    assert outcome == "converged_parked", "the only open work is the hold, so the park is the outcome, not consensus"
     assert built.docket.stance("F1", "Agent1").stance == NEEDS_HUMAN, "a pass restance kept nothing and recorded nothing"
     assert built.docket.stance("F1", "Agent2").stance == AGREE, "an objection there neither landed nor replaced its agree"
     assert built.docket.is_standing("F1", "Agent1")
@@ -1484,6 +1490,88 @@ def test_a_needs_human_at_the_bar_holds_the_run_until_the_human_answers():
     outcome, port = asyncio.run(main())
     assert outcome == "needs_human"
     assert any(c["waiting"] for c in port.checkpoints), "a declared stop at the bar makes the checkpoint wait"
+
+
+def test_a_skip_at_the_bar_ends_on_the_docket_not_on_the_park_it_voided():
+    """A skip is a disposition: it retires the holds it covered, so the run ends on what the docket now
+    says — the item reached no disposition, so unvetted — not on the park reading the human just voided."""
+    import asyncio
+
+    def reply(ask):
+        if ask.phase == "phase0":
+            return phase0_first(ask.who, "a bug")
+        if ask.kind == "merge":
+            return {"groups": []}
+        if ask.who in ("Agent1", "Agent2"):
+            return payload(
+                positions=[{"item": item, "stance": "needs_human", "note": "which tenant?"} for item in shown_items(ask.text)],
+                human_input=[{"question": "which tenant owns the key?", "item": item} for item in shown_items(ask.text)],
+                signoff=True,
+            )
+        return stance_all(ask, "agree")
+
+    async def main():
+        built, port, records = engine(reply=reply, skip=["H1"])
+        outcome = await built.run()
+        return outcome, built, port, records
+
+    outcome, built, port, records = asyncio.run(main())
+    question = built.docket.questions["H1"]
+    assert question.state == "skipped", "the human declined the ask at the bar"
+    assert not built.docket.standing_escalations("F1"), "the skip retired the holds it covered"
+    assert not built.docket.items["F1"].closed
+    assert outcome == "unvetted", "F1 reached no disposition, so the run cannot end as a park"
+    assert built.docket.round == 1, "the skip decides the run at the bar; no re-ask round"
+    termination = next(r for r in records if r["event"] == "termination")
+    assert termination["outcome"] == "unvetted" and "F1" in termination["reason"]
+    assert "parked" not in termination, "the park is void: nothing is parked when the run ends"
+    assert any(c["waiting"] and c["ask_set"] == ["H1"] for c in port.checkpoints), "the human was asked, and declined"
+
+
+def test_a_skip_that_settles_its_item_still_ends_on_the_park_it_leaves():
+    """A skip retires the holds on its own item, and the council's bar closes that item in place — but a
+    hold standing on a sibling item is the outcome: the run ends parked on it, not on the agreement the
+    skip settled under it."""
+    import asyncio
+
+    def reply(ask):
+        if ask.phase == "phase0":
+            return payload(findings=[{"claim": "f1"}, {"claim": "f2"}] if ask.who == "Agent1" else [])
+        if ask.phase == "seconding":
+            return payload(signoff=True)
+        if ask.kind == "merge":
+            return {"groups": []}
+        if ask.who in ("Agent1", "Agent2"):
+            # two seats hold F1 with one shared ask: shown to the human
+            return payload(
+                positions=[
+                    {"item": "F1", "stance": "needs_human", "note": "which tenant owns the key?"},
+                    {"item": "F2", "stance": "agree"},
+                ],
+                human_input=[{"question": "which tenant owns the key?", "item": "F1"}],
+                signoff=True,
+            )
+        if ask.who == "Agent3":
+            # one seat holds F2 alone: the ask stays unseconded, never shown
+            return payload(
+                positions=[{"item": "F1", "stance": "agree"}, {"item": "F2", "stance": "needs_human", "note": "the bar for it?"}],
+                human_input=[{"question": "what is the bar for it?", "item": "F2"}],
+                signoff=True,
+            )
+        return payload(positions=[{"item": "F1", "stance": "agree"}, {"item": "F2", "stance": "agree"}], signoff=True)
+
+    async def main():
+        built, port, records = engine(reply=reply, n=5, human="blocking", skip=["H1"])
+        outcome = await built.run()
+        return outcome, built, port, records
+
+    outcome, built, port, records = asyncio.run(main())
+    assert built.docket.items["F1"].closed and built.docket.items["F1"].disposition == "agreed", "the skip's item settles: its bar stands"
+    assert not built.docket.items["F2"].closed and built.docket.standing_escalations("F2"), "the sibling's hold still stands"
+    assert outcome == "converged_parked", "the park the skip leaves behind is the outcome, not the agreement it settled"
+    assert built.docket.round == 1
+    termination = next(r for r in records if r["event"] == "termination")
+    assert termination["parked"] == ["F2"], "the run ends parked on what it left to the owner"
 
 
 def test_the_park_is_the_only_thing_that_says_the_run_is_waiting():
@@ -1535,7 +1623,7 @@ def test_one_seat_cannot_stop_the_run_by_wanting_to():
         return await built.run(), built, port
 
     outcome, built, port = asyncio.run(main())
-    assert outcome == "consensus", "one declared stop is below the bar of two"
+    assert outcome == "converged_parked", "one declared stop is below the bar of two"
     assert not any(c["waiting"] for c in port.checkpoints)
     assert derive(built.docket, "F1") == HUMAN, "the stance still holds the item, which is the other half of the story"
     question = built.docket.questions["H1"]
@@ -1573,7 +1661,7 @@ def test_an_ask_a_peer_answered_cannot_hold_the_run_even_at_the_bar():
 
     outcome, built, port, records = asyncio.run(main())
     question = built.docket.questions["H1"]
-    assert outcome == "consensus"
+    assert outcome == "converged_parked", "the only open work is the hold, so the park is the outcome, not consensus"
     assert question.blocked_by == ["Agent1", "Agent2"], "at the bar, and still not blocking"
     assert held_back(built.docket, question) == SETTLED, "a seat that does not ask it answered it"
     assert not any(c["waiting"] and "H1" in c["ask_set"] for c in port.checkpoints), "nothing waits on a question nobody is shown"
@@ -3271,11 +3359,19 @@ def test_a_rephrased_reask_that_is_not_a_defense_also_updates_rather_than_forks(
             return {"groups": []}
         if ask.who == "Agent1":
             first = ask.round == 1
+            note = "which tenant key?" if first else "which key, then?"
+            positions = [
+                {"item": item, "stance": "agree"} if item == "F2" else {"item": item, "stance": "needs_human", "note": note}
+                for item in shown_items(ask.text)
+            ]
             return payload(
-                positions=[{"item": "F1", "stance": "needs_human", "note": "which tenant key?" if first else "which key, then?"}],
-                human_input=[{"question": "which tenant key?" if first else "which key, then?", "item": "F1", "blocking": True}],
+                positions=positions,
+                human_input=[{"question": note, "item": "F1", "blocking": True}],
                 signoff=False,
             )
+        if ask.who == "Agent3" and ask.round == 1:
+            # open work that is not parked: keeps the run alive while the hold stands
+            return stance_all(ask, "agree", new_items=[{"claim": "the cache ignores tenants too", "evidence": "cache.py:7"}])
         return stance_all(ask, "agree")
 
     async def main():
@@ -3519,7 +3615,7 @@ def test_the_non_blocking_run_never_waits_but_still_puts_the_asks_in_front_of_th
 
     outcome, built, port = asyncio.run(main())
     question = built.docket.questions["H1"]
-    assert outcome == "consensus", "an ask that cannot stop the run does not end the run needs_human"
+    assert outcome == "converged_parked", "an ask that cannot stop the run does not end the run needs_human"
     assert question.blocked_by == [] and effective_class(built.docket, question) == "deferred", "the stop was declared into the void"
     assert question.state == "asked", "nothing answered it, so it is still open"
     assert "unanswered" in question.markers and "unasked" not in question.markers, "the ledger says the human was shown it"
@@ -3716,9 +3812,9 @@ def test_the_none_run_does_not_mark_a_seconded_ask_held_back():
 
 
 def test_the_none_run_ends_converged_parked_when_only_holds_are_left():
-    """Unattended, every open item a hold, the docket still moving: the limit ends the run
-    converged_parked naming the holds, not as a failure to converge, and the chair consolidates
-    the council's default and the written-in assumption for the report."""
+    """Unattended, every open item a hold: the run ends the round the park completes, naming the
+    holds, not as a failure to converge, and the chair consolidates the council's default and the
+    written-in assumption for the report."""
     import asyncio
 
     def reply(ask):
@@ -3734,9 +3830,6 @@ def test_the_none_run_ends_converged_parked_when_only_holds_are_left():
                 human_input=[{"question": "which tenant owns the key?", "item": "F1"}],
                 signoff=False,
             )
-        if ask.who == "Agent2" and ask.round >= 2:
-            # a fresh peer answer every round keeps the docket moving, so the limit — not a stall — ends it
-            return stance_all(ask, "agree", answer_question=[{"id": "H1", "answer": f"measured in round {ask.round}: shared"}])
         return stance_all(ask, "agree")
 
     async def main():
@@ -3745,10 +3838,12 @@ def test_the_none_run_ends_converged_parked_when_only_holds_are_left():
         return outcome, built, port, records
 
     outcome, built, port, records = asyncio.run(main())
-    assert outcome == "converged_parked" and built.docket.round == 3
+    assert outcome == "converged_parked" and built.docket.round == 1, "the run ends the round the park completes, not the limit"
     termination = next(record for record in records if record["event"] == "termination")
     assert termination["outcome"] == "converged_parked" and termination["parked"] == ["F1"], "the park is named, not the round count"
-    assert termination["unasked"] == [], "a held-back ask is marked why it was never shown, not unasked"
+    question = built.docket.questions["H1"]
+    assert "unseconded" in question.markers, "a held-back ask is marked why it was never shown, not unasked"
+    assert "unasked" not in question.markers
     assert termination["defaults"] == [
         {"id": "F1", "default": "the status quo stands", "assumption": "the owner may still choose otherwise"}
     ], "the council's default and the written-in assumption ride the termination"
@@ -3774,8 +3869,6 @@ def test_a_parked_run_with_a_human_takes_no_council_default():
                 human_input=[{"question": "which tenant owns the key?", "item": "F1"}],
                 signoff=False,
             )
-        if ask.who == "Agent2" and ask.round >= 2:
-            return stance_all(ask, "agree", answer_question=[{"id": "H1", "answer": f"measured in round {ask.round}: shared"}])
         return stance_all(ask, "agree")
 
     async def main():
@@ -3809,8 +3902,6 @@ def test_a_phase_docket_park_takes_no_council_default():
                 human_input=[{"question": "which tenant owns the key?", "item": "F1"}],
                 signoff=False,
             )
-        if ask.who == "Agent2" and ask.round >= 2:
-            return stance_all(ask, "agree", answer_question=[{"id": "H1", "answer": f"measured in round {ask.round}: shared"}])
         return stance_all(ask, "agree")
 
     async def main():

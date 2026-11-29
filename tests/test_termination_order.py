@@ -97,3 +97,43 @@ def test_settling_the_other_work_does_not_answer_the_blocking_question() -> None
     outcome, reason = termination.evaluate(board)
     assert outcome == NEEDS_OUTCOME, f"settling F2 answered the question on F1: {outcome}, {reason}"
     assert termination.unsettled_questions(board), "the question must still stand for the bar"
+
+
+def test_work_parked_on_a_human_decision_is_neither_unsigned_nor_left_behind() -> None:
+    """The A3 case: a seat parked on a human decision does not hold out its signature, and a docket whose
+    open items are all parked is empty, not unfinished — the run ends parked, in either mode."""
+    review = _docket("review", ["F1", "F2"], signed=["Agent3"])
+    escalations.record_stance(review, item_id="F1", agent="Agent1", stance=NEEDS_HUMAN, note="a product decision", round_=1)
+    escalations.record_stance(review, item_id="F1", agent="Agent2", stance=AGREE, round_=1)
+    escalations.record_stance(review, item_id="F1", agent="Agent3", stance=AGREE, round_=1)
+    escalations.record_stance(review, item_id="F2", agent="Agent2", stance=NEEDS_HUMAN, note="not ours to pick", round_=1)
+    escalations.record_stance(review, item_id="F2", agent="Agent1", stance=AGREE, round_=1)
+    escalations.record_stance(review, item_id="F2", agent="Agent3", stance=AGREE, round_=1)
+    assert termination.parked_items(review) == ["F1", "F2"], "the fixture has lost the park this test is about"
+    assert termination.parked_seats(review) == ["Agent1", "Agent2"], "the holders are the parked seats"
+
+    outcome, reason = termination.evaluate(review)
+    assert outcome == termination.CONVERGED_PARKED, f"the parked docket waited on the holders' sign-off: {outcome}, {reason}"
+    assert "F1" in reason and "F2" in reason, "the park names the items left to the owner"
+
+    plan = _docket("plan", ["T1"], signed=["Agent2", "Agent3"])
+    escalations.record_stance(plan, item_id="T1", agent="Agent1", stance=NEEDS_HUMAN, note="a product decision", round_=1)
+    escalations.record_stance(plan, item_id="T1", agent="Agent2", stance=AGREE, round_=1)
+    escalations.record_stance(plan, item_id="T1", agent="Agent3", stance=AGREE, round_=1)
+    plan.backing.update({"Agent1": "plan-a", "Agent2": "plan-a", "Agent3": NO_PREFERENCE})
+    outcome, reason = termination.evaluate(plan)
+    assert outcome == termination.CONVERGED_PARKED, f"the direction rule waited on the holder's sign-off: {outcome}, {reason}"
+
+
+def test_releasing_a_hold_brings_the_signoff_back_into_play() -> None:
+    """The exemption is the park itself: a seat that stances away its hold is unsigned again, and so is the docket."""
+    review = _docket("review", ["F1"], signed=["Agent2", "Agent3"])
+    escalations.record_stance(review, item_id="F1", agent="Agent1", stance=NEEDS_HUMAN, note="a product decision", round_=1)
+    escalations.record_stance(review, item_id="F1", agent="Agent2", stance=AGREE, round_=1)
+    escalations.record_stance(review, item_id="F1", agent="Agent3", stance=AGREE, round_=1)
+    assert termination.parked_items(review) == ["F1"] and termination.parked_seats(review) == ["Agent1"]
+
+    escalations.record_stance(review, item_id="F1", agent="Agent1", stance=AGREE, round_=2)  # the hold is released
+    assert termination.parked_items(review) == [] and termination.parked_seats(review) == []
+    outcome, reason = termination.evaluate(review)
+    assert outcome == GO and "Agent1" in reason, f"the released seat never signed off: {outcome}, {reason}"

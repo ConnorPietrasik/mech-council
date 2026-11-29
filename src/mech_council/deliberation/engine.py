@@ -60,7 +60,7 @@ from .state import (
     normalize_text,
     one_line,
 )
-from .termination import evaluate, parked_items
+from .termination import evaluate, park_reason, parked_items
 
 
 @dataclass
@@ -1023,8 +1023,7 @@ class Engine:
             if (moved := signature(self.docket)) != settled:
                 self.previous_signature = moved
                 stale = False
-            provisional, _ = evaluate(self.docket)
-        outcome = await self._checkpoint(round_=round_, terminal=terminal, provisional=provisional)
+        outcome = await self._checkpoint(round_=round_, terminal=terminal)
         if outcome is not None:
             return outcome
         if self.checkpoint_moved:
@@ -1035,26 +1034,31 @@ class Engine:
             return GO
         action, reason = evaluate(self.docket)
         if action != GO:
-            self.emit("termination", outcome=action, reason=reason, round=round_)
-            return action
+            return await self._terminate(round_, action, reason)
         parked = parked_items(self.docket)
         if stale:
             outcome, why = STALEMATE, "two consecutive rounds with no movement"
             if parked:
-                outcome, why = CONVERGED_PARKED, why + f"; every open item is parked: {', '.join(parked)}"
-            defaults = await self._park_defaults(round_, parked) if outcome == CONVERGED_PARKED else []
-            self.emit("termination", outcome=outcome, reason=why, round=round_, parked=parked, defaults=defaults)
-            return outcome
+                outcome, why = CONVERGED_PARKED, why + park_reason(parked)
+            return await self._terminate(round_, outcome, why, parked=parked)
         if round_ >= self._ceiling:
             unasked = self._mark_unasked()
             outcome, why = ROUND_LIMIT, f"round limit ({self._ceiling}) reached"
             if parked:
-                outcome, why = CONVERGED_PARKED, why + f"; every open item is parked: {', '.join(parked)}"
-            defaults = await self._park_defaults(round_, parked) if outcome == CONVERGED_PARKED else []
-            self.emit("termination", outcome=outcome, reason=why, round=round_, unasked=unasked, parked=parked, defaults=defaults)
-            return outcome
+                outcome, why = CONVERGED_PARKED, why + park_reason(parked)
+            return await self._terminate(round_, outcome, why, unasked=unasked, parked=parked)
         self.emit("round_continue", round=round_, reason=reason)
         return GO
+
+    async def _terminate(self, round_: int, outcome: str, reason: str, *, parked: list[str] | None = None, **extra) -> str:
+        """The run's end: a park rides its items and, on a no-human run, the council's defaults."""
+        if outcome == CONVERGED_PARKED:
+            if parked is None:
+                parked = parked_items(self.docket)
+            extra["parked"] = parked
+            extra["defaults"] = await self._park_defaults(round_, parked)
+        self.emit("termination", outcome=outcome, reason=reason, round=round_, **extra)
+        return outcome
 
     def _open_asks(self) -> list:
         """The asks a seat raised that are still open."""
@@ -1275,7 +1279,7 @@ class Engine:
             out.append({"id": item_id, "default": item.parked_default, "assumption": item.parked_assumption})
         return out
 
-    async def _checkpoint(self, round_: int, *, terminal: bool, provisional: str = ""):
+    async def _checkpoint(self, round_: int, *, terminal: bool):
         from .escalations import effective_class
         from .termination import unsettled_questions
 
@@ -1344,10 +1348,14 @@ class Engine:
             notes=[n.id for n, _kind in pending_notes],
         )
         self._apply_human(outcome, round_, at_ceiling=at_ceiling)
+        # close what the disposition settled: the reading below would call a settled item work
+        if outcome.answers or outcome.skipped:
+            self._closure(round_, reopen=False)
         # an answer from the human beats a terminal reading of the docket
-        if terminal and provisional != GO and not outcome.any_answer:
-            self.emit("termination", outcome=provisional, reason="the checkpoint closed the run", round=round_)
-            return provisional
+        if terminal and not outcome.any_answer:
+            action, reason = evaluate(self.docket)
+            if action != GO:
+                return await self._terminate(round_, action, reason)
         return None
 
     async def _listen(self, round_: int) -> None:

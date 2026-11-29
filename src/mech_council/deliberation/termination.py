@@ -2,7 +2,22 @@ from __future__ import annotations
 
 from .dispositions import derive
 from .escalations import effective_class, held_back
-from .state import ASKED, CONSENSUS, DECLINED, DISPUTED, GO, HUMAN, NEEDS_OUTCOME, SKIPPED, UNHEARD, UNSEEN, UNVETTED, Docket
+from .state import (
+    ASKED,
+    CONSENSUS,
+    CONVERGED_PARKED,
+    DECLINED,
+    DISPUTED,
+    GO,
+    HUMAN,
+    NEEDS_OUTCOME,
+    SKIPPED,
+    STANDING,
+    UNHEARD,
+    UNSEEN,
+    UNVETTED,
+    Docket,
+)
 
 
 def unsettled_questions(docket: Docket) -> list:
@@ -33,8 +48,23 @@ def parked_items(docket: Docket) -> list[str]:
     return open_ids
 
 
+def park_reason(parked: list[str]) -> str:
+    return f"; every open item is parked: {', '.join(parked)}"
+
+
+def parked_seats(docket: Docket) -> list[str]:
+    """Seats parked on a human decision: at least one standing needs_human hold. A parked seat
+    waits on the human rather than withholding its sign-off, so it never counts as unsigned."""
+    return sorted({esc.asker for esc in docket.escalations.values() if esc.state == STANDING})
+
+
+def unsigned_seats(docket: Docket) -> list[str]:
+    parked = set(parked_seats(docket))
+    return [a for a in docket.roster if a not in docket.signoffs and a not in parked]
+
+
 def direction_rule(docket: Docket) -> tuple[bool, str | None, str]:
-    unsigned = [a for a in docket.roster if a not in docket.signoffs]
+    unsigned = unsigned_seats(docket)
     if unsigned:
         return False, None, "sign-off missing: " + ",".join(unsigned)
     unnamed = [a for a in docket.roster if docket.backing.get(a) in (None, DECLINED)]
@@ -49,7 +79,7 @@ def direction_rule(docket: Docket) -> tuple[bool, str | None, str]:
 
 
 def evaluate(docket: Docket) -> tuple[str, str]:
-    unsigned = [a for a in docket.roster if a not in docket.signoffs]
+    unsigned = unsigned_seats(docket)
     if unsigned:
         return GO, "not everyone signed off: " + ",".join(unsigned)
     if answer := _open_effective_blocking(docket):
@@ -62,15 +92,18 @@ def evaluate(docket: Docket) -> tuple[str, str]:
         agreed, token, reason = direction_rule(docket)
         if not agreed:
             return GO, reason
-        return _settled(states, f"{reason} ({token})")
-    return _settled(states, "no disputed, unseen or unanswered effective-blocking work")
+        return _settled(docket, states, f"{reason} ({token})")
+    return _settled(docket, states, "no disputed, unseen or unanswered effective-blocking work")
 
 
-def _settled(states: dict[str, str], reason: str) -> tuple[str, str]:
-    """A run ends agreed only if every open item reached a disposition."""
+def _settled(docket: Docket, states: dict[str, str], reason: str) -> tuple[str, str]:
+    """A run ends agreed only if every open item reached a disposition; work left is the owner's
+    when every open item is parked on a human decision."""
     unheard = sorted(i for i, s in states.items() if s == UNHEARD)
     if unheard:
         return UNVETTED, reason + " — but no disposition on: " + ",".join(unheard)
+    if parked := parked_items(docket):
+        return CONVERGED_PARKED, reason + park_reason(parked)
     return CONSENSUS, reason
 
 
