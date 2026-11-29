@@ -94,6 +94,10 @@ class Item:
     reopen_count: int = 0
     #: the round a current disputed episode began, 0 when not disputed
     disputed_since: int = 0
+    #: a no-human run's park: the council's default for this item, consolidated by the chair
+    parked_default: str = ""
+    #: the written-in assumption the report carries with the default
+    parked_assumption: str = ""
 
     @property
     def closed(self) -> bool:

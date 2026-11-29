@@ -202,6 +202,7 @@ PHASE0_FIELDS = (
 )
 MERGE_FIELDS = ("groups",)
 DIRECTION_FIELDS = ("question", "context")
+DEFAULT_PASS_FIELDS = ("defaults",)
 #: the chair's gate verification: the verdict, and what it saw
 GATE_CHECK_FIELDS = ("ok", "ran", "evidence")
 COMPARISON_FIELDS = ("agreed", "conflicts", "uncovered", "summary")
@@ -895,6 +896,40 @@ def _note_token(text: str) -> str:
     return token if _NOTE_ID.fullmatch(token) else ""
 
 
+def _item_token(text: str) -> str:
+    """`f1`, `#F1` and ` F1 ` all name F1; an ask or note id names nothing — the engine's own docket
+    check is the backstop for the rest."""
+    token = text.strip().lstrip("#").upper()
+    if not _ITEM_ID.fullmatch(token) or token[0] in "HN":
+        return ""
+    return token
+
+
+def parse_default_pass(payload: str) -> tuple[dict | None, list[str]]:
+    """The chair's park consolidation: one line per parked item, ids read however the chair typed them."""
+    data, error = find_json(payload, DEFAULT_PASS_FIELDS)
+    if data is None:
+        return None, [error or "no JSON object found"]
+    rows = pick(data, "defaults")
+    rows = rows if isinstance(rows, list) else []
+    clean = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        item_id = _item_token(text_of(pick(row, "item")))
+        default = one_line(text_of(pick(row, "default")))[:MAX_FIELD_CHARS]
+        if not item_id or not default:
+            continue
+        clean.append(
+            {
+                "item": item_id,
+                "default": default,
+                "assumption": one_line(text_of(pick(row, "assumption")))[:MAX_FIELD_CHARS],
+            }
+        )
+    return {"defaults": clean}, []
+
+
 def parse_direction(payload: str) -> tuple[dict | None, list[str]]:
     data, error = find_json(payload, DIRECTION_FIELDS)
     if data is None:
@@ -1120,6 +1155,9 @@ def extract(kind: str, text: str, **kwargs) -> Extraction:
     if kind == "notes":
         plan, errors = parse_note_merge(text)
         return Extraction(data={"groups": (plan or {}).get("groups", [])}, invalid=plan is None, errors=errors)
+    if kind == "defaults":
+        plan, errors = parse_default_pass(text)
+        return Extraction(data={"defaults": (plan or {}).get("defaults", [])}, invalid=plan is None, errors=errors)
     if kind == "direction":
         wording, errors = parse_direction(text)
         return Extraction(data=wording or {}, invalid=wording is None, errors=errors)

@@ -39,6 +39,7 @@ DEFAULT_ROUND = {"positions": [], "new_items": [], "answers": [], "questions": [
 DEFAULT_CHAIR: tuple[tuple[str, dict[str, object]], ...] = (
     ("# Deduplicate", {"groups": []}),
     ("# Fold the asks", {"groups": []}),
+    ("# Consolidate the council's defaults", {"defaults": []}),
     ("# Compare the plans", {"agreed": [], "conflicts": [], "uncovered": []}),
     ("# Verify the stage's gate", {"ok": True, "ran": "the gate", "evidence": "ok"}),
 )

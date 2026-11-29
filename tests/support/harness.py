@@ -91,6 +91,14 @@ class ScriptPort:
         data, _errors = parse_note_merge(text or "")
         return {"groups": (data or {}).get("groups") or []}
 
+    async def chair_defaults(self, listing: str, *, round_: int) -> dict:
+        self.asks.append(Ask("chair", "defaults", round_, "defaults", listing))
+        from mech_council.extraction import parse_default_pass
+
+        text = self._chair_answer(Ask("chair", "defaults", round_, "defaults", listing))
+        data, _errors = parse_default_pass(text or "")
+        return {"defaults": (data or {}).get("defaults") or []}
+
     async def chair_direction(self, listing: str, *, round_: int) -> dict:
         self.asks.append(Ask("chair", "direction", round_, "direction", listing))
         from mech_council.extraction import parse_direction

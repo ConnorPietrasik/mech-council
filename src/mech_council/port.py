@@ -130,6 +130,13 @@ class Port:
         except ChairUnusable as failure:
             raise Abort(str(failure), member=CHAIR_ID, round_=round_) from failure
 
+    async def chair_defaults(self, listing: str, *, round_: int) -> dict:
+        """The park consolidation: the run proceeds without it when the chair's pass is unreadable."""
+        try:
+            return await self.chair.default_pass(listing, round_=round_)
+        except ChairUnusable as failure:
+            raise Abort(str(failure), member=CHAIR_ID, round_=round_) from failure
+
     async def chair_compare(self, listing: str, *, round_: int) -> dict:
         try:
             return await self.chair.compare(listing, round_=round_)

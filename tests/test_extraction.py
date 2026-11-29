@@ -11,6 +11,7 @@ from mech_council.extraction import (
     map_stance,
     parse_ask_merge,
     parse_comparison,
+    parse_default_pass,
     parse_direction,
     parse_gate_check,
     parse_merge_plan,
@@ -609,6 +610,16 @@ def test_the_ask_fold_reads_the_chair_s_ids_however_it_typed_them():
     assert not errors and groups == {"groups": [{"canonical": "H1", "duplicates": ["H2", "H3"]}]}
     empty, _ = parse_ask_merge(json.dumps({"groups": [{"canonical": "F1", "duplicates": ["H2"]}]}))
     assert empty == {"groups": []}, "an item id names no ask, so the group is dropped"
+
+
+def test_the_park_defaults_read_the_chair_s_lines_however_it_typed_them():
+    rows, errors = parse_default_pass(
+        json.dumps({"defaults": [{"item": "f1", "default": "the status quo stands", "assumption": "the owner may still choose"}]})
+    )
+    assert not errors
+    assert rows == {"defaults": [{"item": "F1", "default": "the status quo stands", "assumption": "the owner may still choose"}]}
+    dropped, _ = parse_default_pass(json.dumps({"defaults": [{"item": "H1", "default": "a default"}, {"item": "F2"}]}))
+    assert dropped == {"defaults": []}, "an ask id names no item, and a line without a default records nothing"
 
 
 def test_no_publication_pass_carries_a_question_from_the_chair():

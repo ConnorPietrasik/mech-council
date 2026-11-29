@@ -50,6 +50,15 @@ PARKED_SCRIPT = json.dumps(
                 "signoff": False,
             },
         },
+        {
+            "contains": "Consolidate the council's defaults",
+            "reply": {
+                "defaults": [
+                    {"item": "F1", "default": "the status quo stands", "assumption": "the owner may still choose otherwise"},
+                    {"item": "F2", "default": "the status quo stands"},
+                ]
+            },
+        },
     ]
 )
 
@@ -118,6 +127,21 @@ def test_the_parked_run_names_the_park_in_the_manifest_the_events_and_the_header
     header = parked_run.report().split("\n## ")[0]
     assert "outcome: **converged_parked**" in header
     assert "parked on: `F1, F2`" in header
+
+
+def test_the_parked_run_carries_the_chair_s_defaults_in_every_surface(parked_run):
+    """The no-human park: the chair's consolidation of each held item's default and assumption
+    lands in run.json, the termination event and the report's parked items."""
+    defaults = [
+        {"id": "F1", "default": "the status quo stands", "assumption": "the owner may still choose otherwise"},
+        {"id": "F2", "default": "the status quo stands", "assumption": ""},
+    ]
+    assert parked_run.manifest["defaults"] == defaults
+    termination = next(record for record in parked_run.events if record["event"] == "termination")
+    assert termination["defaults"] == defaults
+    report = parked_run.report()
+    assert "council default (no human on this run): the status quo stands" in report
+    assert "assumption: the owner may still choose otherwise" in report
 
 
 def test_run_json_records_the_per_member_identity_the_sweep_and_report_need(finished):

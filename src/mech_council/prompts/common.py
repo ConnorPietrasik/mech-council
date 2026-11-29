@@ -421,6 +421,10 @@ def schema_hint(mode: str, *, phase: str, human: str = "blocking") -> str:
         from . import chair as chair_text
 
         return chair_text.NOTE_MERGE_SCHEMA
+    if phase == "defaults":
+        from . import chair as chair_text
+
+        return chair_text.PARK_DEFAULTS_SCHEMA
     if phase == "compare":
         from . import plan as plan_text
 
@@ -461,6 +465,23 @@ def ask_merge_task(listing: str, human: str = "blocking") -> str:
             chair.ASK_MERGE_SCHEMA,
             "---",
             "## The open asks",
+            "",
+            listing,
+        ]
+    )
+
+
+def default_task(listing: str) -> str:
+    """The chair's park consolidation: the council's default and written-in assumption per held item."""
+    from . import chair
+
+    return "\n".join(
+        [
+            chair.park_defaults(),
+            ANSWER_SHAPE,
+            chair.PARK_DEFAULTS_SCHEMA,
+            "---",
+            "## The parked items",
             "",
             listing,
         ]

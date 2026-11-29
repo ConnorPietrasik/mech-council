@@ -68,7 +68,7 @@ def build(docket: Docket | None, context: ReportContext, *, reason: str = "") ->
         out["run"]["aborted_reason"] = context.aborted_reason
     if context.parked:
         out["run"]["parked"] = context.parked
-    out["items"] = [_item(docket, item_id) for item_id in docket.order]
+    out["items"] = [_item(docket, item_id, context.parked) for item_id in docket.order]
     out["item_aliases"] = [[old, docket.resolve_item(new)] for old, new in docket.item_aliases.items()]
     out["questions"] = [_question(docket, qid) for qid in docket.question_order]
     out["notes"] = [_note(docket.human_notes[nid]) for nid in docket.note_order]
@@ -100,7 +100,7 @@ def build(docket: Docket | None, context: ReportContext, *, reason: str = "") ->
     return out
 
 
-def _item(docket: Docket, item_id: str) -> dict:
+def _item(docket: Docket, item_id: str, parked: list[str]) -> dict:
     item = docket.items[item_id]
     return {
         "id": item.id,
@@ -116,6 +116,11 @@ def _item(docket: Docket, item_id: str) -> dict:
         "closed_round": item.closed_round,
         "history": list(item.history),
         "markers": list(item.markers),
+        **(
+            {"parked_default": item.parked_default, "parked_assumption": item.parked_assumption}
+            if item.parked_default and item_id in parked
+            else {}
+        ),
         "stances": {
             agent: {
                 "stance": record.stance,

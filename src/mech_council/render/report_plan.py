@@ -294,6 +294,10 @@ def _decision_points(docket: Docket, context: ReportContext) -> list[Block]:
             tag = T(" ", ("declined", "code")) if record.declined else T()
             who = f"{caption(agent, context.captions)}: {record.stance} (round {record.round})"
             after.append(ListItem(T(who, tag, *([T(f" — {record.note}")] if record.note else []))))
+        if item.parked_default and item.id in context.parked:
+            after.append(ListItem(T("council default (no human on this run): ", item.parked_default)))
+            if item.parked_assumption:
+                after.append(ListItem(T("assumption: ", item.parked_assumption)))
         for note in item.history:
             after.append(ListItem(T("history: ", note)))
         for item_note in item_notes(docket, item.id):

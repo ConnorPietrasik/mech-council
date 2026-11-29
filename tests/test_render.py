@@ -251,6 +251,31 @@ def test_the_json_run_carries_the_parked_items():
     assert "parked" not in json_report.build(docket, context())["run"], "no park, no key"
 
 
+def test_a_parked_item_carries_the_council_default_and_assumption():
+    docket = build()
+    item(docket, "F1", "a hold", raised=("Agent1",))
+    stance(docket, "F1", "Agent1", state.NEEDS_HUMAN, note="the owner's call")
+    for agent in docket.roster:
+        if agent != "Agent1":
+            stance(docket, "F1", agent, state.AGREE)
+    docket.items["F1"].parked_default = "the status quo stands"
+    docket.items["F1"].parked_assumption = "the owner may still choose otherwise"
+    text = report_review.render(docket, context(outcome="converged_parked", human="none", parked=["F1"]))
+    parked = section(text, "Not fully vetted")
+    assert "council default (no human on this run): the status quo stands" in parked
+    assert "assumption: the owner may still choose otherwise" in parked
+    entries = json_report.build(docket, context(outcome="converged_parked", human="none", parked=["F1"]))["items"]
+    entry = next(entry for entry in entries if entry["id"] == "F1")
+    assert entry["parked_default"] == "the status quo stands" and entry["parked_assumption"] == "the owner may still choose otherwise"
+    unlisted = section(report_review.render(docket, context(outcome="converged_parked", human="none")), "Not fully vetted")
+    assert "council default" not in unlisted, "a default the run did not park on is not the run's to print"
+    assert "parked_default" not in json_report.build(docket, context(outcome="converged_parked", human="none"))["items"][0]
+    docket.items["F1"].parked_default = ""
+    docket.items["F1"].parked_assumption = ""
+    plain = section(report_review.render(docket, context()), "Not fully vetted")
+    assert "council default" not in plain, "no consolidation, no line"
+
+
 def test_a_split_item_is_reported_as_a_split_not_a_consensus():
     docket = build()
     item(docket, "F1", "the bar never met")

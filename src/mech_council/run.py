@@ -206,6 +206,8 @@ async def orchestrate(launch, sandbox) -> int:
         extra: dict = {}
         if outcome == CONVERGED_PARKED and (parked := term.get("parked")):
             extra["parked"] = parked
+        if outcome == CONVERGED_PARKED and (defaults := term.get("defaults")):
+            extra["defaults"] = defaults
         if aborted:
             extra["aborted_reason"] = aborted
         if brake.at is not None:
@@ -597,6 +599,13 @@ def _summary_line(name: str, fields: dict, names: dict[str, str], human: str = "
         return f"the chair's note fold was refused: {fields['reason']}"
     if name == "chair_note_merge_unreadable":
         return "the chair could not read the note fold — every note keeps its own wording"
+    if name == "item_parked_default":
+        said = fields["default"]
+        if fields.get("assumption"):
+            said += f" — assumption: {fields['assumption']}"
+        return f"{fields['id']} parks with the council's default: {said}"
+    if name == "chair_default_unreadable":
+        return "the chair could not read the park defaults — the park stands without them"
     if name == "round_summary":
         states = ", ".join(f"{count} {state}" for state, count in sorted((fields.get("states") or {}).items()))
         return f"round {fields['round']}: {fields['signed_off']} signed off · {states or 'nothing open'}"

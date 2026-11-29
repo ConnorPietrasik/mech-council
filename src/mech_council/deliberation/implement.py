@@ -262,6 +262,7 @@ class Implement:
             grace_rounds=crew.council.grace_rounds,
             names=self.names,
             emit=self.emit,
+            consolidate_park=False,  # a phase docket's park reports nowhere in the build
         )
         self.emit("implement_planning_start", crew=crew.label, seats=len(plan_docket.roster), rounds=self.planning_rounds)
         self.docket.phase = "planning"

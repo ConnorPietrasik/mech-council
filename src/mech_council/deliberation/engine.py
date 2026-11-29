@@ -32,7 +32,7 @@ from .escalations import (
     showable,
     stop_for,
 )
-from .notes import item_named, mark_shown, merge_notes, raise_note, retract_note, unshown
+from .notes import item_named, item_notes, mark_shown, merge_notes, raise_note, retract_note, unshown
 from .stalemate import signature, stalemate
 from .state import (
     ABSTAIN,
@@ -105,6 +105,7 @@ class Engine:
         max_rounds: int = 10,
         grace_rounds: int = 1,
         names: dict[str, str] | None = None,
+        consolidate_park: bool = True,
     ) -> None:
         self.docket = docket
         self.port = port
@@ -128,6 +129,7 @@ class Engine:
         self._camps_held = 0
         self._ceiling = max_rounds
         self._grace_left = max(0, grace_rounds)  # how many rounds past the ceiling an answer may buy in total
+        self._consolidate_park = consolidate_park  # False for a phase docket of a build run: its park reports nowhere
         self._peer_pass_done = False
         self._folded_asks: tuple | None = None  # the open asks the chair last read, so an unchanged set is not folded twice
         self._asked_of_human: set[str] = set()  # asks a waiting checkpoint actually put in front of the human
@@ -1040,14 +1042,16 @@ class Engine:
             outcome, why = STALEMATE, "two consecutive rounds with no movement"
             if parked:
                 outcome, why = CONVERGED_PARKED, why + f"; every open item is parked: {', '.join(parked)}"
-            self.emit("termination", outcome=outcome, reason=why, round=round_, parked=parked)
+            defaults = await self._park_defaults(round_, parked) if outcome == CONVERGED_PARKED else []
+            self.emit("termination", outcome=outcome, reason=why, round=round_, parked=parked, defaults=defaults)
             return outcome
         if round_ >= self._ceiling:
             unasked = self._mark_unasked()
             outcome, why = ROUND_LIMIT, f"round limit ({self._ceiling}) reached"
             if parked:
                 outcome, why = CONVERGED_PARKED, why + f"; every open item is parked: {', '.join(parked)}"
-            self.emit("termination", outcome=outcome, reason=why, round=round_, unasked=unasked, parked=parked)
+            defaults = await self._park_defaults(round_, parked) if outcome == CONVERGED_PARKED else []
+            self.emit("termination", outcome=outcome, reason=why, round=round_, unasked=unasked, parked=parked, defaults=defaults)
             return outcome
         self.emit("round_continue", round=round_, reason=reason)
         return GO
@@ -1203,6 +1207,73 @@ class Engine:
             if marker == "unasked":
                 never_asked.append(question.id)
         return never_asked
+
+    async def _park_defaults(self, round_: int, parked: list[str]) -> list[dict]:
+        """A no-human run ends parked: the chair consolidates each held item's council default and the
+        written-in assumption, so the report carries them. A run with a human parks on the human's own
+        verdicts and takes no default, a phase docket of a build run reports no park, and an unreadable
+        chair pass parks without one."""
+        if not self._consolidate_park or self.docket.human != "none" or not parked:
+            return []
+        self.phase("the chair consolidating the council's defaults")
+        try:
+            data = await self.port.chair_defaults(self._park_listing(parked), round_=round_)
+        except Abort as failure:
+            self.emit("chair_default_unreadable", round=round_, reason=str(failure), items=len(parked))
+            return []
+        return self._apply_park_defaults(data.get("defaults") or [], parked, round_)
+
+    def _park_listing(self, parked: list[str]) -> str:
+        blocks = []
+        for item_id in parked:
+            item = self.docket.items[item_id]
+            lines = [f"### {item.id} ({item.severity})", item.claim, "- stances:"]
+            for agent in self.docket.roster:
+                record = self.docket.stance(item_id, agent)
+                if record is None:
+                    continue
+                line = f"  - {self.names.get(agent, agent)} ({agent}): {record.stance}"
+                if record.declined:
+                    line += " (declined)"
+                if record.note:
+                    line += f" — {record.note}"
+                if record.evidence:
+                    line += f" | evidence: {record.evidence}"
+                lines.append(line)
+            for escalation in self.docket.standing_escalations(item_id):
+                question = self.docket.questions.get(escalation.question_id)
+                if question is None:
+                    continue
+                asker = self.names.get(escalation.asker, escalation.asker)
+                lines.append(f"- standing question {question.id} (from {asker}): {question.text}")
+                if question.context:
+                    lines.append(f"  - context: {question.context}")
+                for seat, answer in question.peer_answers.items():
+                    lines.append(f"  - answered instead of asking, {self.names.get(seat, seat)}: {answer}")
+                for number, option in enumerate(question.options, start=1):
+                    lines.append(f"  - {number}) {option}")
+            for note in item_notes(self.docket, item_id):
+                lines.append(f"- note {note.id} ({self.names.get(note.by, note.by)}): {note.text}")
+            blocks.append("\n".join(lines))
+        return "\n\n".join(blocks)
+
+    def _apply_park_defaults(self, rows: list[dict], parked: list[str], round_: int) -> list[dict]:
+        out: list[dict] = []
+        seen: set[str] = set()
+        for row in rows:
+            item_id = self.docket.resolve_item(str(row.get("item") or ""))
+            default = str(row.get("default") or "")
+            # the parser already drops a line without a default; the docket is the backstop for an id the
+            # park does not name, and an item named twice records once
+            if item_id not in parked or item_id in seen or not default:
+                continue
+            item = self.docket.items[item_id]
+            item.parked_default = default
+            item.parked_assumption = str(row.get("assumption") or "")
+            seen.add(item_id)
+            self.emit("item_parked_default", id=item_id, default=item.parked_default, assumption=item.parked_assumption, round=round_)
+            out.append({"id": item_id, "default": item.parked_default, "assumption": item.parked_assumption})
+        return out
 
     async def _checkpoint(self, round_: int, *, terminal: bool, provisional: str = ""):
         from .escalations import effective_class

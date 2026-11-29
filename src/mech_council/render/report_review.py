@@ -175,6 +175,10 @@ def _not_fully_vetted(docket: Docket, items: list[Item], context: ReportContext)
                         )
                     )
                 )
+        if item.parked_default and item.id in context.parked:
+            out.append(ListItem(T("council default (no human on this run): ", item.parked_default)))
+            if item.parked_assumption:
+                out.append(ListItem(T("assumption: ", item.parked_assumption)))
         for note in item.history:
             out.append(ListItem(T("history: ", note)))
         for item_note in item_notes(docket, item.id):

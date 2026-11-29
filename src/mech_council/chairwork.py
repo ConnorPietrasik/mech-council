@@ -30,6 +30,9 @@ class Chair:
     async def note_merge(self, listing: str, *, round_: int) -> dict:
         return await self._publication(self.brief.note_merge(listing), kind="notes", phase="notes", round_=round_)
 
+    async def default_pass(self, listing: str, *, round_: int) -> dict:
+        return await self._publication(self.brief.default_pass(listing), kind="defaults", phase="defaults", round_=round_)
+
     async def compare(self, listing: str, *, round_: int) -> dict:
         message = self.brief.comparison(listing=listing, goal=self.council.goal)
         return await self._publication(message, kind="compare", phase="compare", round_=round_)

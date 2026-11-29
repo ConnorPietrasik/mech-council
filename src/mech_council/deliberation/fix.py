@@ -211,6 +211,7 @@ class Fix:
             grace_rounds=crew.council.grace_rounds,
             names=self.names,
             emit=self.emit,
+            consolidate_park=False,  # the review phase's park is not the run's: no fix report carries a default
         )
         self.emit("fix_review_start", crew=crew.label, seats=len(review_docket.roster), rounds=crew.council.max_rounds)
         self.docket.phase = "review"

@@ -46,6 +46,7 @@ def engine(
     skip=None,
     selections=None,
     off_cycle=None,
+    consolidate_park=True,
 ):
     docket = Docket(mode=mode, goal="g", roster=[f"Agent{i}" for i in range(1, n + 1)], seconding=seconding, human=human)
     port = ScriptPort(docket, reply, answers=answers or {}, skip=skip or [], selections=selections or {}, off_cycle=off_cycle or {})
@@ -60,6 +61,7 @@ def engine(
         grace_rounds=grace_rounds,
         names=NAMES,
         emit=emit,
+        consolidate_park=consolidate_park,
     )
     return built, port, records
 
@@ -217,6 +219,9 @@ def test_every_seat_phase_repairs_with_the_verdict_shape():
     assert common.schema_hint("implement", phase="replan") != verdict, "replan repairs with the replan shape, not the verdict"
     for phase in ("merge", "asks", "compare", "direction"):
         assert common.schema_hint("review", phase=phase) != verdict, "a chair publication is not a seat's verdict"
+    from mech_council.prompts import chair
+
+    assert common.schema_hint("review", phase="defaults") == chair.PARK_DEFAULTS_SCHEMA, "the park pass repairs with its own shape"
 
 
 def test_the_merge_listing_words_an_item_s_detail_the_way_the_mode_does():
@@ -3712,7 +3717,8 @@ def test_the_none_run_does_not_mark_a_seconded_ask_held_back():
 
 def test_the_none_run_ends_converged_parked_when_only_holds_are_left():
     """Unattended, every open item a hold, the docket still moving: the limit ends the run
-    converged_parked naming the holds, not as a failure to converge."""
+    converged_parked naming the holds, not as a failure to converge, and the chair consolidates
+    the council's default and the written-in assumption for the report."""
     import asyncio
 
     def reply(ask):
@@ -3720,6 +3726,8 @@ def test_the_none_run_ends_converged_parked_when_only_holds_are_left():
             return payload(findings=[{"claim": "a bug"}] if ask.who == "Agent1" else [])
         if ask.kind == "merge":
             return {"groups": []}
+        if ask.kind == "defaults":
+            return {"defaults": [{"item": "F1", "default": "the status quo stands", "assumption": "the owner may still choose otherwise"}]}
         if ask.who == "Agent1":
             return payload(
                 positions=[{"item": item, "stance": "needs_human", "note": "which tenant?"} for item in shown_items(ask.text)],
@@ -3741,5 +3749,78 @@ def test_the_none_run_ends_converged_parked_when_only_holds_are_left():
     termination = next(record for record in records if record["event"] == "termination")
     assert termination["outcome"] == "converged_parked" and termination["parked"] == ["F1"], "the park is named, not the round count"
     assert termination["unasked"] == [], "a held-back ask is marked why it was never shown, not unasked"
+    assert termination["defaults"] == [
+        {"id": "F1", "default": "the status quo stands", "assumption": "the owner may still choose otherwise"}
+    ], "the council's default and the written-in assumption ride the termination"
+    item = built.docket.items["F1"]
+    assert item.parked_default == "the status quo stands" and item.parked_assumption == "the owner may still choose otherwise"
     assert built.docket.items["F1"].disposition == "open" and built.docket.standing_escalations("F1"), "the hold stands"
     assert all(not c["waiting"] for c in port.checkpoints), "a run with no human never waits"
+
+
+def test_a_parked_run_with_a_human_takes_no_council_default():
+    """The same park under a blocking human: the human's own verdict outranks the council's,
+    so the harness writes no default and the chair is never asked for one."""
+    import asyncio
+
+    def reply(ask):
+        if ask.phase == "phase0":
+            return payload(findings=[{"claim": "a bug"}] if ask.who == "Agent1" else [])
+        if ask.kind == "merge":
+            return {"groups": []}
+        if ask.who == "Agent1":
+            return payload(
+                positions=[{"item": item, "stance": "needs_human", "note": "which tenant?"} for item in shown_items(ask.text)],
+                human_input=[{"question": "which tenant owns the key?", "item": "F1"}],
+                signoff=False,
+            )
+        if ask.who == "Agent2" and ask.round >= 2:
+            return stance_all(ask, "agree", answer_question=[{"id": "H1", "answer": f"measured in round {ask.round}: shared"}])
+        return stance_all(ask, "agree")
+
+    async def main():
+        built, port, records = engine(reply=reply, human="blocking", max_rounds=3)
+        outcome = await built.run()
+        return outcome, built, port, records
+
+    outcome, built, port, records = asyncio.run(main())
+    assert outcome == "converged_parked" and built.docket.items["F1"].disposition == "open"
+    assert not port.asked("chair", "defaults"), "a human on the run writes its own verdict"
+    assert built.docket.items["F1"].parked_default == ""
+    termination = next(record for record in records if record["event"] == "termination")
+    assert termination["defaults"] == []
+
+
+def test_a_phase_docket_park_takes_no_council_default():
+    """A build run's planning or review docket parks a phase, not the run: no report of the build
+    carries a default, so the engine never asks the chair for one."""
+    import asyncio
+
+    def reply(ask):
+        if ask.phase == "phase0":
+            return payload(findings=[{"claim": "a bug"}] if ask.who == "Agent1" else [])
+        if ask.kind == "merge":
+            return {"groups": []}
+        if ask.kind == "defaults":
+            return {"defaults": [{"item": "F1", "default": "the status quo stands"}]}
+        if ask.who == "Agent1":
+            return payload(
+                positions=[{"item": item, "stance": "needs_human", "note": "which tenant?"} for item in shown_items(ask.text)],
+                human_input=[{"question": "which tenant owns the key?", "item": "F1"}],
+                signoff=False,
+            )
+        if ask.who == "Agent2" and ask.round >= 2:
+            return stance_all(ask, "agree", answer_question=[{"id": "H1", "answer": f"measured in round {ask.round}: shared"}])
+        return stance_all(ask, "agree")
+
+    async def main():
+        built, port, records = engine(reply=reply, human="none", max_rounds=3, consolidate_park=False)
+        outcome = await built.run()
+        return outcome, built, port, records
+
+    outcome, built, port, records = asyncio.run(main())
+    assert outcome == "converged_parked" and built.docket.items["F1"].disposition == "open"
+    assert not port.asked("chair", "defaults"), "a phase park reports nowhere, so the chair is never asked"
+    assert built.docket.items["F1"].parked_default == ""
+    termination = next(record for record in records if record["event"] == "termination")
+    assert termination["defaults"] == []

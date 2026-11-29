@@ -50,6 +50,9 @@ class Brief:
     def note_merge(self, listing: str) -> str:
         return common.note_merge_task(listing)
 
+    def default_pass(self, listing: str) -> str:
+        return common.default_task(listing)
+
     def comparison(self, *, listing: str, goal: str | None = None) -> str:
         return common.comparison_task(listing, goal, self.human)
 

@@ -53,6 +53,24 @@ it once and the other seats are named beside it.
 """
 
 
+def park_defaults() -> str:
+    return """\
+# Consolidate the council's defaults
+
+You are the council's chair. This run has no human, and every item below ends it held: a
+standing `needs_human` hold the owner may never answer. The seats have written down what
+they would assume; your job is to consolidate, for each item, the council's default — what
+stands if the owner never answers — and the one assumption the report should carry.
+
+- The default is the council's, not your own: what the seats' stances, answers and notes
+  settle on, stated as the behaviour the council keeps or builds. One or two sentences.
+- The assumption is the one written-in condition the owner should be told, in a seat's
+  words where a seat wrote it; omit it when the seats wrote none.
+- Echo the item IDs below exactly; make none up, and never name an item that is not listed.
+- You decide nothing here: the owner's answer, when it comes, outranks the default.
+"""
+
+
 WATCHDOG = """\
 # Watchdog
 
@@ -111,6 +129,15 @@ A group means: keep `canonical` — the note raised first, whose words the human
 `duplicates` are the same note filed by other seats: the human reads it once, with those seats
 named beside it. Only list a group when the notes say the same thing; omit every note that stands
 alone, and send `{"groups": []}` when nothing folds.
+"""
+
+PARK_DEFAULTS_SCHEMA = """\
+```json
+{"defaults": [{"item": "F1", "default": "…", "assumption": "…"}]}
+```
+One line per item listed, each with a `default`; an `assumption` only when a seat wrote one.
+Omit an item whose default you cannot trace to the seats, and send `{"defaults": []}` when
+none of them can.
 """
 
 WATCHDOG_SCHEMA = """\
