@@ -359,6 +359,16 @@ def test_the_console_names_the_ask_whose_words_survive_a_fold_the_chair_misnamed
     assert "keeps its words" not in _summary_line("question_merged", {**fields, "chair_named": "H1"}, names)
 
 
+def test_the_console_says_a_superseding_correction_stands_rather_than_that_the_notes_agree():
+    from mech_council.run import _summary_line
+
+    fields = {"id": "N1", "into": "N2", "by": "Agent2", "chair_named": "N2", "supersedes": True, "round": 1}
+    line = _summary_line("note_merged", fields, {})
+    assert "N1 is superseded by N2" in line and "correction that stands" in line
+    assert "says what" not in line, "a superseded claim does not say what its replacement says"
+    assert "says what" in _summary_line("note_merged", {**fields, "supersedes": False}, {})
+
+
 def test_the_write_journal_names_the_member_rather_than_its_directory(cli, project):
     """The directory is named by `file_base` and lives in `run.json`; the line about it names the member."""
     script = json.loads(SCRIPT)

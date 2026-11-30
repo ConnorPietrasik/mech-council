@@ -28,7 +28,7 @@ from ..sandbox.journal import printable
 from .context import ReportContext
 from .doc import Block, Group, Heading, List, ListItem, Paragraph, Part, Report, T
 from .markdown import render_md
-from .report_plan import folded_ids, note_line
+from .report_plan import correction_tag, folded_ids, note_line
 from .text import caption, severity_key
 
 
@@ -101,7 +101,7 @@ def _consensus(docket: Docket, items: list[Item], context: ReportContext) -> lis
         holders = [a for a in docket.roster if (r := docket.stance(item.id, a)) and not r.declined and r.stance == NEEDS_HUMAN]
         lapsed = [a for a in holders if not docket.is_standing(item.id, a)]
         standing = [a for a in holders if docket.is_standing(item.id, a)]
-        group: list[Block] = [Heading(3, T(f"{item.id} · {item.severity} · {item.claim}"))]
+        group: list[Block] = [Heading(3, T(f"{item.id} · {item.severity} · {item.claim}", correction_tag(docket, item.id)))]
         if item.detail.strip():  # an empty detail must not print a stray line
             group.append(Paragraph(T(item.detail), wrapped=True))
         out: list[ListItem] = []
@@ -155,7 +155,9 @@ def _not_fully_vetted(docket: Docket, items: list[Item], context: ReportContext)
         return blocks + [Paragraph(T("Nothing is short of the bar."))]
     for item in _sorted(items):
         state = derive(docket, item.id) if not item.closed else item.disposition
-        group: list[Block] = [Heading(3, T(f"{item.id} · {item.severity} · {item.claim}  ", (f"[{state}]", "code")))]
+        group: list[Block] = [
+            Heading(3, T(f"{item.id} · {item.severity} · {item.claim}  ", (f"[{state}]", "code"), correction_tag(docket, item.id)))
+        ]
         out: list[ListItem] = []
         if item.evidence:
             out.append(ListItem(T("evidence: ", item.evidence)))
@@ -205,7 +207,7 @@ def _disputed(docket: Docket, items: list[Item], context: ReportContext) -> list
     if not items:
         return blocks + [Paragraph(T("No seat disagrees with another."))]
     for item in _sorted(items):
-        group: list[Block] = [Heading(3, T(f"{item.id} · {item.severity} · {item.claim}"))]
+        group: list[Block] = [Heading(3, T(f"{item.id} · {item.severity} · {item.claim}", correction_tag(docket, item.id)))]
         out: list[ListItem] = []
         if item.evidence:
             out.append(ListItem(T("evidence: ", item.evidence)))
@@ -236,7 +238,7 @@ def _split(docket: Docket, items: list[Item], context: ReportContext) -> list[Bl
         return blocks + [Paragraph(T("No dispute outlasted its budget: nothing ended on a split."))]
     blocks.append(Paragraph(T(("The council disagreed past its bar for the budget of rounds and recorded the split.", "italic"))))
     for item in _sorted(items):
-        group: list[Block] = [Heading(3, T(f"{item.id} · {item.severity} · {item.claim}"))]
+        group: list[Block] = [Heading(3, T(f"{item.id} · {item.severity} · {item.claim}", correction_tag(docket, item.id)))]
         out: list[ListItem] = []
         out.append(ListItem(T(f"closed split in round {item.closed_round}")))
         for agent in docket.roster:
@@ -270,7 +272,7 @@ def _rejected(docket: Docket, items: list[Item], context: ReportContext) -> list
         return blocks + [Paragraph(T("Nothing was refuted."))]
     blocks.append(Paragraph(T(("A false alarm suppressed, not missed.", "italic"))))
     for item in _sorted(items):
-        group: list[Block] = [Heading(3, T(f"{item.id} · {item.severity} · {item.claim}"))]
+        group: list[Block] = [Heading(3, T(f"{item.id} · {item.severity} · {item.claim}", correction_tag(docket, item.id)))]
         out: list[ListItem] = [ListItem(T(f"closed rejected in round {item.closed_round}"))]
         for agent in docket.roster:
             record = docket.stance(item.id, agent)
@@ -310,7 +312,7 @@ def _never_vetted(docket: Docket, items: list[Item], context: ReportContext) -> 
         marker_parts: list[Part] = [part for m in item.markers for part in ("  ", (m, "code"))]
         items_list.append(
             ListItem(
-                T((item.id, "bold"), f" ({item.severity}) {item.claim} — {why}", *marker_parts),
+                T((item.id, "bold"), f" ({item.severity}) {item.claim} — {why}", correction_tag(docket, item.id), *marker_parts),
                 sub=tuple(note_line(item_note, context) for item_note in item_notes(docket, item.id)),
             )
         )
@@ -367,7 +369,12 @@ def _sandbox_limits(docket: Docket, context: ReportContext) -> list[Block]:
         return blocks + [Paragraph(T(empty))]
     items: list[ListItem] = []
     for item in _sorted(hit):
-        items.append(ListItem(T((item.id, "bold"), f" ({item.severity}) {item.claim}"), quote=T(item.evidence or item.detail)))
+        items.append(
+            ListItem(
+                T((item.id, "bold"), f" ({item.severity}) {item.claim}", correction_tag(docket, item.id)),
+                quote=T(item.evidence or item.detail),
+            )
+        )
     blocks.append(List(tuple(items)))
     return blocks
 

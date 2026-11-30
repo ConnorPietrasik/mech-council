@@ -678,6 +678,8 @@ def _summary_line(name: str, fields: dict, names: dict[str, str], human: str = "
             return f"{dropped}; {fields['into']} keeps its words, though the chair named {named}"
         return dropped
     if name == "note_merged":
+        if fields.get("supersedes"):
+            return f"{fields['id']} is superseded by {fields['into']} — the human reads the correction that stands"
         dropped = f"{fields['id']} says what {fields['into']} says — the human reads the note once"
         if (named := fields.get("chair_named")) and named != fields["into"]:
             return f"{dropped}; {fields['into']} keeps its words, though the chair named {named}"

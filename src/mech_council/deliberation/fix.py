@@ -24,7 +24,7 @@ from ..prompts import fix as fix_text
 from ..render.text import severity_key
 from .engine import Abort, CheckpointOutcome, Engine
 from .escalations import HELD_BACK, NO_HUMAN, NOT_WAITED, effective_class, held_back, picked_option, raise_question, showable
-from .notes import folded_away, item_notes, mark_shown, raise_note, resolve_note_item, unshown
+from .notes import item_notes, mark_shown, raise_note, resolve_note_item, standing_corrections, unshown
 from .state import (
     AGREED,
     ANSWERED,
@@ -285,14 +285,7 @@ class Fix:
         A note folded into one that still stands is read through the survivor, as the review's report reads it."""
         review = self.review_docket
         assert review is not None
-        out: list[Note] = []
-        for nid in review.note_order:
-            note = review.human_notes[nid]
-            if note.item_id != review_id or note.state != STANDING or folded_away(review, note):
-                continue
-            if note.text.strip():
-                out.append(note)
-        return out
+        return [note for note in item_notes(review, review_id) if note.state == STANDING and note.text.strip()]
 
     # ------------------------------------------------------------- the gate
 
@@ -341,12 +334,7 @@ class Fix:
         review = self.review_docket
         if review is None:
             return []
-        out: list[str] = []
-        for nid in review.note_order:
-            note = review.human_notes[nid]
-            if note.item_id == review_id and note.kind == "correction" and note.state == STANDING and not folded_away(review, note):
-                out.append(note.text[:120])
-        return out
+        return [review.human_notes[nid].text[:120] for nid in standing_corrections(review, review_id)]
 
     def _select_gated(self) -> None:
         """The gate's decisions into the run's list: the selected findings, in the gate's order.
@@ -608,15 +596,16 @@ class Fix:
     def _finding(self, rec: FindingRecord) -> dict:
         item = self.docket.items[rec.finding_id]
         # standing only: the report's ledger may still print a retracted note the human saw, marked
-        standing = [note for note in item_notes(self.docket, rec.finding_id) if note.state == STANDING]
+        corrections = [self.docket.human_notes[nid].text for nid in standing_corrections(self.docket, rec.finding_id)]
+        notes = [note.text for note in item_notes(self.docket, rec.finding_id) if note.state == STANDING and note.kind != "correction"]
         return {
             "id": rec.finding_id,
             "severity": rec.severity,
             "claim": item.claim,
             "detail": item.detail,
             "evidence": item.evidence,
-            "corrections": [note.text for note in standing if note.kind == "correction"],
-            "notes": [note.text for note in standing if note.kind != "correction"],
+            "corrections": corrections,
+            "notes": notes,
         }
 
     def _fixed_lines(self) -> list[str]:

@@ -125,11 +125,12 @@ def _note_foldable(note: Note | None) -> TypeGuard[Note]:
 
 
 def merge_notes(docket: Docket, *, groups: list[dict], round_: int) -> tuple[list[tuple[str, dict]], str]:
-    """Fold the notes the chair says are one note: the note raised first survives whichever one the
-    chair names; a group naming one note twice, or one note in two groups, folds nothing.
+    """Fold the notes the chair says are one note: the earliest-raised survives — a later correction
+    the chair names supersedes the earlier, and a superseded claim names no seat beside its
+    replacement; a group naming one note twice, or one note in two groups, folds nothing.
     """
     claimed: set[str] = set()
-    usable: list[tuple[Note, list[Note], str]] = []
+    usable: list[tuple[Note, list[Note], str, bool]] = []
     for group in groups:
         ids = [group["canonical"], *(group.get("duplicates") or [])]
         if len(set(ids)) != len(ids):
@@ -139,21 +140,35 @@ def merge_notes(docket: Docket, *, groups: list[dict], round_: int) -> tuple[lis
         claimed.update(ids)
         notes = [one for one in (docket.human_notes.get(nid) for nid in ids) if _note_foldable(one)]
         if len(notes) > 1 and len({one.kind for one in notes}) == 1:
-            survivor = min(notes, key=lambda one: docket.note_order.index(one.id))
-            usable.append((survivor, [one for one in notes if one is not survivor], group["canonical"]))
+            earliest = min(notes, key=lambda one: docket.note_order.index(one.id))
+            named = docket.human_notes.get(group["canonical"])
+            # a later correction supersedes the earlier of its group; any other kind keeps its first words
+            survivor = named if notes[0].kind == "correction" and _note_foldable(named) else earliest
+            usable.append((survivor, [one for one in notes if one is not survivor], group["canonical"], survivor is not earliest))
     events: list[tuple[str, dict]] = []
-    for survivor, duplicates, chair_named in usable:
+    for survivor, duplicates, chair_named, supersedes in usable:
         for duplicate in duplicates:
-            _fold_note(survivor, duplicate)
+            _fold_note(survivor, duplicate, credited=not supersedes)
             events.append(
-                ("note_merged", {"id": duplicate.id, "into": survivor.id, "by": survivor.by, "chair_named": chair_named, "round": round_})
+                (
+                    "note_merged",
+                    {
+                        "id": duplicate.id,
+                        "into": survivor.id,
+                        "by": survivor.by,
+                        "chair_named": chair_named,
+                        "supersedes": supersedes,
+                        "round": round_,
+                    },
+                )
             )
     return events, ""
 
 
-def _fold_note(canonical: Note, duplicate: Note) -> None:
-    """One note absorbs another: the human reads the survivor, and the duplicate's seat is named beside it."""
-    if duplicate.by != canonical.by and duplicate.by not in canonical.also_noted_by:
+def _fold_note(canonical: Note, duplicate: Note, *, credited: bool = True) -> None:
+    """One note absorbs another: the human reads the survivor, and the duplicate's seat is named
+    beside it, unless the claim is superseded."""
+    if credited and duplicate.by != canonical.by and duplicate.by not in canonical.also_noted_by:
         canonical.also_noted_by.append(duplicate.by)
     if duplicate.item_id and canonical.item_id is None:
         canonical.item_id = duplicate.item_id
@@ -163,3 +178,8 @@ def _fold_note(canonical: Note, duplicate: Note) -> None:
 def item_notes(docket: Docket, item_id: str) -> list[Note]:
     """The ledger's notes filed under one docket item."""
     return [note for note in report_notes(docket) if note.item_id == item_id]
+
+
+def standing_corrections(docket: Docket, item_id: str) -> list[str]:
+    """The standing corrections filed against one item, in the order filed: the pointer beside the item's own text."""
+    return [note.id for note in item_notes(docket, item_id) if note.kind == "correction" and note.state == STANDING]

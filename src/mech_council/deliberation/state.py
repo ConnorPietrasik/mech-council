@@ -174,7 +174,7 @@ class Note:
     id: str
     by: str
     text: str
-    #: info | correction — a correction restates an item's claim or detail; the report prints it under the item, marked as a correction
+    #: info | correction — a correction restates an item's claim or detail; the report marks it under the item and beside its heading
     kind: str = "info"
     item_id: str | None = None
     round: int = 0

@@ -242,6 +242,11 @@ def _decision_points(docket: Docket, context: ReportContext) -> list[Block]:
             subs.append(ListItem(T(f"the builder addressed it: {how}")))
         for note in item_notes(docket, item.id):
             subs.append(report_plan.note_line(note, context))
-        items.append(ListItem(T(f"{item_id} [{item.severity}] {item.claim} — {state}"), sub=tuple(subs)))
+        items.append(
+            ListItem(
+                T(f"{item_id} [{item.severity}] {item.claim}", report_plan.correction_tag(docket, item_id), f" — {state}"),
+                sub=tuple(subs),
+            )
+        )
     blocks.append(List(tuple(items)))
     return blocks

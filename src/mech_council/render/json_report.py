@@ -12,6 +12,7 @@ import json
 
 from ..deliberation.dispositions import derive
 from ..deliberation.escalations import effective_class, showable
+from ..deliberation.notes import standing_corrections
 from ..deliberation.state import RETIRED, Docket, Note
 from .context import ReportContext
 
@@ -116,6 +117,7 @@ def _item(docket: Docket, item_id: str, parked: list[str]) -> dict:
         "closed_round": item.closed_round,
         "history": list(item.history),
         "markers": list(item.markers),
+        "corrections": standing_corrections(docket, item_id),
         **(
             {"parked_default": item.parked_default, "parked_assumption": item.parked_assumption}
             if item.parked_default and item_id in parked

@@ -1069,6 +1069,20 @@ def test_a_folded_note_reads_once_and_names_the_other_seat_that_said_it():
     assert "N1" in ledger and "N2" not in ledger and "also noted by" in ledger, "the report ledger keeps one entry, named with the other"
 
 
+def test_a_fold_keeps_the_correction_that_supersedes_its_predecessor():
+    """A later correction that corrects an earlier one: the chair names the later canonical, and it is the one that stands."""
+    from mech_council.deliberation import notes
+
+    docket = build()
+    noted(docket, "F1: the wait is 300 s", by="Agent1", item_id="F1", kind="correction")
+    noted(docket, "F1: my 300 s is wrong: the wait is 600 s", by="Agent2", item_id="F1", kind="correction")
+    notes.merge_notes(docket, groups=[{"canonical": "N2", "duplicates": ["N1"]}], round_=0)
+    body = section(docket_render.render(docket, "Agent3"), "Notes for the human")
+    assert "the wait is 600 s" in body and "the wait is 300 s" not in body, "the human reads the correction that stands"
+    assert "also noted by" not in body, "the superseded seat asserted what the correction replaces, so it is not credited with it"
+    assert "N1" not in body, "the superseded correction is folded away, not printed"
+
+
 def test_a_retracted_note_leaves_the_docket_a_seat_reads():
     from mech_council.deliberation import notes
 
@@ -1137,8 +1151,42 @@ def test_a_correction_prints_marked_under_the_finding_it_corrects():
     noted(docket, "the lease renews in march", by="Agent3", item_id="F1")
     finding = section(report_review.render(docket, context()), "Consensus findings (1)")
     assert "correction, Senior" in finding, "the tag marks the note that supersedes the finding's own text"
+    assert "[corrected: N1]" in finding, "the finding's heading points at the correction of its own text"
     assert finding.count("correction") == 1, "an ordinary filed note carries no such tag"
     assert "[correction]" in section(docket_render.render(docket, "Agent1"), "Notes for the human"), "the seats read the tag too"
+
+
+def test_the_heading_points_at_every_standing_correction_and_only_those():
+    docket = build()
+    entry = item(docket, "F1", "the cache ignores tenants")
+    entry.disposition, entry.closed_round = state.AGREED, 1
+    noted(docket, "F1: the mechanism is a race in the writer, not the read path", by="Agent2", item_id="F1", kind="correction")
+    noted(docket, "F1: and the guard belongs in the save, not the load", by="Agent3", item_id="F1", kind="correction")
+    noted(docket, "the lease renews in march", by="Agent1", item_id="F1")
+    finding = section(report_review.render(docket, context()), "Consensus findings (1)")
+    assert "[corrected: N1, N2]" in finding, "every standing correction is named beside the item's own text"
+    plan = build(mode="plan")
+    item(plan, "T1", "the cache ignores tenants")
+    noted(plan, "T1: the mechanism is a race in the writer, not the read path", by="Agent2", item_id="T1", kind="correction")
+    points = section(report_plan.render_record(plan, context()), "Decision points (1)")
+    assert "[corrected: N1]" in points, "the plan report points its decision points the same way"
+    index = section(report_plan.render(plan, context()), "Decision index (1)")
+    assert "[corrected: N1]" in index, "the plan surface's decision index points at it too"
+    assert "the mechanism is a race in the writer" in index, "the surface prints the correction it points at"
+
+
+def test_a_retracted_correction_gives_the_finding_no_pointer():
+    from mech_council.deliberation import notes
+
+    docket = build()
+    entry = item(docket, "F1", "the cache ignores tenants")
+    entry.disposition, entry.closed_round = state.AGREED, 1
+    noted(docket, "F1: the mechanism is a race in the writer, not the read path", by="Agent2", item_id="F1", kind="correction")
+    notes.mark_shown(notes.unshown(docket), 0)
+    notes.retract_note(docket, nid="N1", agent="Agent2", round_=2, reason="the read path is the race")
+    finding = section(report_review.render(docket, context()), "Consensus findings (1)")
+    assert "[corrected:" not in finding, "a withdrawn correction is not a pointer"
+    assert "retracted in round 2" in finding, "but the retraction still prints with the item"
 
 
 def test_the_plan_report_files_notes_under_their_item_not_the_flat_ledger():

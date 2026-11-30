@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from ..deliberation.dispositions import derive
 from ..deliberation.escalations import HELD_BACK, MOOT, NO_HUMAN, NOT_WAITED, SETTLED, UNBACKED, effective_class, held_back
-from ..deliberation.notes import item_notes, report_notes
+from ..deliberation.notes import item_notes, report_notes, standing_corrections
 from ..deliberation.state import (
     ANSWERED,
     ASKED,
@@ -16,7 +16,7 @@ from ..deliberation.state import (
     Question,
 )
 from .context import ReportContext
-from .doc import Block, Group, Heading, List, ListItem, Paragraph, Part, Report, T
+from .doc import Block, Group, Heading, List, ListItem, Paragraph, Part, Report, T, Text
 from .markdown import render_md
 from .text import caption
 
@@ -242,7 +242,9 @@ def _agreed_points(docket: Docket, context: ReportContext) -> list[Block]:
 def _decision_index(docket: Docket, context: ReportContext) -> list[Block]:
     """One line a point: what it settled to, and who raised it. The debate is the record's.
 
-    The heading must stay out of RECORD_HEADINGS: a re-read plan is cut at the first record heading.
+    Standing corrections print under their line: the surface must not point at a note it does not
+    carry. The heading must stay out of RECORD_HEADINGS: a re-read plan is cut at the first record
+    heading.
     """
     blocks: list[Block] = [Heading(2, T(f"Decision index ({len(docket.order)})"))]
     if not docket.order:
@@ -253,7 +255,10 @@ def _decision_index(docket: Docket, context: ReportContext) -> list[Block]:
         tail = f" — raised by {_names(item.raised_by, context)}"
         if item.closed:
             tail += f", closed round {item.closed_round}"
-        items.append(ListItem(T(f"{item.id} ", (f"[{state}]", "code"), f" {item.claim}{tail}")))
+        corrections = tuple(note_line(docket.human_notes[nid], context) for nid in standing_corrections(docket, item.id))
+        items.append(
+            ListItem(T(f"{item.id} ", (f"[{state}]", "code"), f" {item.claim}", correction_tag(docket, item.id), tail), sub=corrections)
+        )
     blocks.append(List(tuple(items)))
     return blocks
 
@@ -278,7 +283,7 @@ def _decision_points(docket: Docket, context: ReportContext) -> list[Block]:
         return blocks + [Paragraph(T("None were raised."))]
     for item in docket.items.values():
         state = item.disposition if item.closed else derive(docket, item.id)
-        group: list[Block] = [Heading(3, T(f"{item.id} ", (f"[{state}]", "code"), f" {item.claim}"))]
+        group: list[Block] = [Heading(3, T(f"{item.id} ", (f"[{state}]", "code"), f" {item.claim}", correction_tag(docket, item.id)))]
         before: list[ListItem] = []
         if item.closed:
             before.append(ListItem(T(f"closed {item.disposition} in round {item.closed_round}")))
@@ -414,6 +419,15 @@ def _notes(docket: Docket, context: ReportContext, *, under: set[str]) -> list[B
         items.append(ListItem(T(f"{note.id} ({state}){where} ", _names([note.by], context), f": {note.text}"), sub=tuple(subs)))
     blocks.append(List(tuple(items)))
     return blocks
+
+
+def correction_tag(docket: Docket, item_id: str) -> Text:
+    """A standing correction supersedes the item's own text, so the item's heading points at it."""
+    ids = standing_corrections(docket, item_id)
+    if not ids:
+        return T()
+    shown = ", ".join(ids[:3]) + (f", +{len(ids) - 3} more" if len(ids) > 3 else "")
+    return T("  ", (f"[corrected: {shown}]", "code"))
 
 
 def note_line(note: Note, context: ReportContext) -> ListItem:

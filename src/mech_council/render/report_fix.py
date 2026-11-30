@@ -125,7 +125,9 @@ def _finding_detail(docket: Docket, rec, context: ReportContext) -> list[Block]:
     notes = item_notes(docket, rec.finding_id)
     if not rec.plan and not rec.changed and not rec.blocked_reasons and not notes:
         return blocks
-    blocks.append(Heading(3, T(f"Finding {rec.index}: {rec.finding_id} — {rec.status}")))
+    blocks.append(
+        Heading(3, T(f"Finding {rec.index}: {rec.finding_id} — {rec.status}", report_plan.correction_tag(docket, rec.finding_id)))
+    )
     if rec.plan.get("state"):
         blocks.append(Paragraph(T("Plan: ", (rec.plan["state"], "code")), wrapped=True))
     if rec.plan.get("gate"):

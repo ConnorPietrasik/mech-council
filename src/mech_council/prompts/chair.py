@@ -47,7 +47,9 @@ it once and the other seats are named beside it.
 - A note that corrects an item is a different kind from a plain note: they are one note only
   when they say the same thing and are of one kind.
 - Name the note raised **first** as `canonical`: its words are what the human reads, and the others
-  are recorded beside it. The ids ascend with time, so the lowest one in a group is the earliest.
+  are recorded beside it. The ids ascend with time, so the lowest one in a group is the earliest —
+  except when a later correction supersedes an earlier one of the same item: then the later one is
+  canonical, because the human reads the correction that stands.
 - Echo the `N` IDs below exactly; make none up, and never name a note that is not listed.
 - You add nothing here: a note you cannot trace to a seat does not exist.
 """
@@ -125,10 +127,11 @@ NOTE_MERGE_SCHEMA = """\
 ```json
 {"groups": [{"canonical": "N1", "duplicates": ["N4", "N7"]}]}
 ```
-A group means: keep `canonical` — the note raised first, whose words the human reads — and the
-`duplicates` are the same note filed by other seats: the human reads it once, with those seats
-named beside it. Only list a group when the notes say the same thing; omit every note that stands
-alone, and send `{"groups": []}` when nothing folds.
+A group means: keep `canonical` — whose words the human reads — and fold the `duplicates` into it.
+That is the note raised first, unless a later correction supersedes an earlier one of the same item:
+then the later one stands, and the earlier seat is not credited with it. Only list a group when the
+notes say the same thing, or one correction supersedes another; omit every note that stands alone,
+and send `{"groups": []}` when nothing folds.
 """
 
 PARK_DEFAULTS_SCHEMA = """\
