@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from ..deliberation.dispositions import derive
-from ..deliberation.escalations import HELD_BACK, NO_HUMAN, NOT_WAITED, SETTLED, UNBACKED, effective_class, held_back
+from ..deliberation.escalations import HELD_BACK, MOOT, NO_HUMAN, NOT_WAITED, SETTLED, UNBACKED, effective_class, held_back
 from ..deliberation.notes import item_notes, report_notes
 from ..deliberation.state import (
     ANSWERED,
@@ -90,7 +90,7 @@ def _chosen(docket: Docket, context: ReportContext, converged: str | None) -> li
             items.append(ListItem(T(("declined", "code"), f" — {_names(never, context)}")))
         ask = docket.direction_ask()
         if ask is not None:
-            if context.human == "none":
+            if docket.human == "none":
                 sub = (ListItem(T(f"answer: {ask.answer}")),) if ask.answer else ()
                 items.append(
                     ListItem(T(f"the council's split was recorded, with no human on the run to choose ({ask.id}): ", ask.text), sub=sub)
@@ -190,10 +190,18 @@ def _assumptions(docket: Docket, context: ReportContext) -> list[Block]:
     items: list[ListItem] = []
     for question in questions:
         kind = _assumption_kind(docket, question)
+        class_ = effective_class(docket, question) if docket.human == "blocking" and question.state == ASKED else ""
+        class_ = f", {class_}" if class_ and class_ != kind else ""
+        owed = question.state == ASKED and effective_class(docket, question) == "blocking"
+        tail = (
+            "the run ended owing this: nothing was assumed in its place"
+            if owed
+            else f"assumed: {question.answer or 'whatever the seats did in its place'}"
+        )
         items.append(
             ListItem(
-                T((kind, "bold"), f" ({question.id}, {effective_class(docket, question)}): ", question.text),
-                tail=T(f"assumed: {question.answer or 'whatever the seats did in its place'}"),
+                T((kind, "bold"), f" ({question.id}{class_}): ", question.text),
+                tail=T(tail),
             )
         )
     blocks.append(List(tuple(items)))
@@ -215,7 +223,7 @@ def _assumption_kind(docket: Docket, question: Question) -> str:
         return "skipped"
     if any(e.undefended for e in _escalations(docket, question)):
         return "undefended"
-    return "deferred"
+    return "standing" if effective_class(docket, question) == "blocking" else "deferred"
 
 
 def _agreed_points(docket: Docket, context: ReportContext) -> list[Block]:
@@ -334,10 +342,18 @@ def _human_input(docket: Docket, context: ReportContext) -> list[Block]:
             state = "unseconded"
         elif question.state == ASKED and SETTLED in question.markers:
             state = "settled"
+        elif MOOT in question.markers and not question.answer:
+            # its item settled under it: the run owed nothing here and assumed nothing
+            state = "moot"
         elif question.state != ASKED:
             state = question.state
+        elif "unanswered" in question.markers:
+            state = "unanswered"
+        elif "unasked" in question.markers:
+            state = "unasked"
         else:
-            state = "standing"
+            # open and unmarked: standing is the run-that-waits word; a run that never waits defers it
+            state = "standing" if effective_class(docket, question) == "blocking" else "deferred"
         subs: list[ListItem] = []
         for seat, said in question.also_asked.items():
             subs.append(ListItem(T(f"asked as well by {_names([seat], context)}: ", said)))
@@ -352,6 +368,8 @@ def _human_input(docket: Docket, context: ReportContext) -> list[Block]:
             subs.append(ListItem(T(f"authoritative answer (round {question.answer_round}): ", question.answer)))
         elif question.moot_with:
             subs.append(ListItem(T(f"moot with {question.moot_with}: the council settled that item, so nothing was assumed in its place")))
+        elif MOOT in question.markers:
+            subs.append(ListItem(T("the council settled its item, so nothing was assumed in its place")))
         elif NO_HUMAN in question.markers:
             subs.append(ListItem(T("raised, but this run had no human to answer it")))
         elif NOT_WAITED in question.markers:
@@ -360,6 +378,8 @@ def _human_input(docket: Docket, context: ReportContext) -> list[Block]:
             subs.append(ListItem(T("no second seat backed it: the council never put this to you — it is a result, not a question you owe")))
         elif SETTLED in question.markers:
             subs.append(ListItem(T("a seat answered it: the council took that answer as settlement, so this was never put to you")))
+        elif question.state == ASKED and effective_class(docket, question) == "blocking":
+            subs.append(ListItem(T("the run ended owing this: nothing was assumed in its place")))
         else:
             subs.append(ListItem(T("assumed in its place: whatever the council did with it — never settled")))
         # a fold empties askers onto the survivor; raised_by keeps the folded id's own origin

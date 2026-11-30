@@ -106,7 +106,8 @@ def render_ask_set(docket: Docket, listing: list[Question], *, names: dict[str, 
         where = f" on {question.item_id}" if question.item_id else " (the council will not converge)" if question.direction_ask else ""
         askers = ", ".join(name_of(a, names) for a in question.askers) or "the chair"
         text, context = _spoken(question, names)
-        lines.append(f"  {question.id}{where} [{effective_class(docket, question)}] asked by {askers} (round {question.raised_round})")
+        class_tag = f" [{effective_class(docket, question)}]" if docket.human == "blocking" and question.state == ASKED else ""
+        lines.append(f"  {question.id}{where}{class_tag} asked by {askers} (round {question.raised_round})")
         lines.append(f"    {text}")
         if context:
             lines.append(f"    context: {context}")

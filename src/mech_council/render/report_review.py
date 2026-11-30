@@ -96,13 +96,9 @@ def _consensus(docket: Docket, items: list[Item], context: ReportContext) -> lis
         bar = docket.bar()
         acceptors = [a for a in docket.roster if (r := docket.stance(item.id, a)) and r.stance == AGREE]
         declined = [a for a in docket.roster if (r := docket.stance(item.id, a)) and r.declined]
-        abstainers = [
-            a for a in docket.roster if (r := docket.stance(item.id, a)) and not r.declined and r.stance == ABSTAIN
-        ]
+        abstainers = [a for a in docket.roster if (r := docket.stance(item.id, a)) and not r.declined and r.stance == ABSTAIN]
         # a hold is a refusal to sign, not a failure to vet; a refused challenge leaves it standing on a closed item
-        holders = [
-            a for a in docket.roster if (r := docket.stance(item.id, a)) and not r.declined and r.stance == NEEDS_HUMAN
-        ]
+        holders = [a for a in docket.roster if (r := docket.stance(item.id, a)) and not r.declined and r.stance == NEEDS_HUMAN]
         lapsed = [a for a in holders if not docket.is_standing(item.id, a)]
         standing = [a for a in holders if docket.is_standing(item.id, a)]
         group: list[Block] = [Heading(3, T(f"{item.id} · {item.severity} · {item.claim}"))]
@@ -177,13 +173,17 @@ def _not_fully_vetted(docket: Docket, items: list[Item], context: ReportContext)
         for escalation in docket.standing_escalations(item.id):
             question = docket.questions.get(escalation.question_id)
             if question:
+                suffix = (
+                    f" ({'effective-blocking' if effective_class(docket, question) == 'blocking' else 'deferred'})"
+                    if docket.human == "blocking" and question.state == ASKED
+                    else ""
+                )
                 out.append(
                     ListItem(
                         T(
                             f"standing question {question.id} from ",
                             _names([escalation.asker], context),
-                            f": {question.text} ",
-                            ("(effective-blocking)" if effective_class(docket, question) == "blocking" else "(deferred)"),
+                            f": {question.text}{suffix}",
                         )
                     )
                 )
@@ -408,7 +408,7 @@ def _notes(docket: Docket, context: ReportContext) -> list[Block]:
 
 def _open_questions(docket: Docket, context: ReportContext) -> list[Block]:
     questions = [docket.questions[i] for i in docket.question_order]
-    title = "Open questions for the human" if context.human == "blocking" else "Questions the council raised"
+    title = "Questions the council raised" if docket.human == "none" else "Open questions for the human"
     blocks: list[Block] = [Heading(2, T(f"{title} ({len(questions)})"))]
     if not questions:
         return blocks + [Paragraph(T("The council needed nothing from you."))]
@@ -455,7 +455,8 @@ def _open_questions(docket: Docket, context: ReportContext) -> list[Block]:
             out.append(ListItem(T(f"{said}: ", _names([seat], context), f": {answer}")))
         update = f", latest text update: round {question.updated_round}" if question.updated_round != question.raised_round else None
         out.append(ListItem(T("raised: round ", str(question.raised_round), *([update] if update else []))))
-        out.append(ListItem(T("effective class: ", (effective_class(docket, question), "bold"))))
+        if docket.human == "blocking" and question.state == ASKED:
+            out.append(ListItem(T("effective class: ", (effective_class(docket, question), "bold"))))
         out.append(ListItem(T("question as asked: ", question.text)))
         for seat, said in question.also_asked.items():
             out.append(ListItem(T(f"asked as well by {caption(seat, context.captions)}: ", said)))
@@ -479,7 +480,7 @@ def _open_questions(docket: Docket, context: ReportContext) -> list[Block]:
         if question.answer:
             out.append(ListItem(T(("answer", "bold"), f" (round {question.answer_round}): {question.answer}")))
         marker_suffix = f" ({', '.join(markers)})" if markers else None
-        state_text = question.state if question.state != ASKED else "standing"
+        state_text = question.state if question.state != ASKED else ("standing" if docket.human == "blocking" else "deferred")
         out.append(ListItem(T("end state: ", (state_text, "bold"), *([marker_suffix] if marker_suffix else []))))
         if UNBACKED in markers:
             out.append(
@@ -525,7 +526,7 @@ def _markers(docket: Docket, question: Question) -> list[str]:
         out.append("undefended")
     if question.state == ASKED and (held := held_back(docket, question)) and held not in out:
         out.append(held)
-    if question.state == ASKED and effective_class(docket, question) == "deferred":
+    if docket.human == "blocking" and question.state == ASKED and effective_class(docket, question) == "deferred":
         if "deferred" not in out:
             out.append("deferred")
     return out

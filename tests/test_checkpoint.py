@@ -152,6 +152,22 @@ def test_the_listing_prints_even_when_nothing_waits():
     assert "retention policy" in text
 
 
+def test_the_class_tag_prints_only_on_the_run_that_waits():
+    """A run that never waits defers every ask: the heading says so, and the tag is not repeated per line."""
+    docket = build()
+    docket.human = "non_blocking"
+    escalations.raise_question(docket, text="what is the retention policy?", asker="Agent2", item_id=None, blocking=False, round_=1)
+    text = render_ask_set(docket, list(docket.questions.values()), names=NAMES, waiting=False, terminal=False)
+    assert "[deferred]" not in text and "[blocking]" not in text, "the tag is a run fact, and the heading carries it"
+    waited = build()
+    escalations.raise_question(waited, text="which tenant owns the key?", asker="Agent1", item_id=None, round_=1)
+    escalations.second(waited, qid="H1", agent="Agent2", round_=1)
+    escalations.stop_for(waited, qid="H1", agent="Agent1", round_=1)
+    escalations.stop_for(waited, qid="H1", agent="Agent2", round_=1)
+    shown = render_ask_set(waited, [waited.questions["H1"]], names=NAMES, waiting=True, terminal=False)
+    assert "[blocking]" in shown, "a stop at the bar is the run waiting, and the tag says so"
+
+
 def test_the_terminal_listing_says_the_run_is_ending_not_working():
     """A terminal checkpoint that does not wait (the ceiling, no grace left) ends the run: the header must not promise otherwise."""
     docket = build()

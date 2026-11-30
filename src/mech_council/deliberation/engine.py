@@ -1051,7 +1051,12 @@ class Engine:
         return GO
 
     async def _terminate(self, round_: int, outcome: str, reason: str, *, parked: list[str] | None = None, **extra) -> str:
-        """The run's end: a park rides its items and, on a no-human run, the council's defaults."""
+        """The run's end: the open asks take their ledger marks, and a park rides its items and,
+        on a no-human run, the council's defaults."""
+        # a terminal checkpoint that waited marks nothing itself: the run ends on its reading after it; the
+        # event carries the rollup on every path, not only the one that computes it ahead
+        if "unasked" not in extra:
+            extra["unasked"] = self._mark_unasked()
         if outcome == CONVERGED_PARKED:
             if parked is None:
                 parked = parked_items(self.docket)

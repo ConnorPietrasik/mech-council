@@ -1431,6 +1431,33 @@ def test_a_question_shown_at_the_grace_checkpoint_is_unanswered_never_unasked():
     assert next(r for r in records if r["event"] == "termination")["unasked"] == [], "nothing was swallowed by the round limit"
 
 
+def test_a_run_that_ends_on_its_reading_still_marks_the_asks_the_human_passed():
+    """Consensus right after a checkpoint that waited: the shown ask the human passed over takes
+    `unanswered` — ending on the run's own reading must not leave it unmarked, and the termination
+    event carries the same rollup on this path as on the round-limit one."""
+    import asyncio
+
+    def reply(ask):
+        if ask.phase == "phase0":
+            return phase0_first(ask.who, "a bug", questions=["what is the retention policy?"])
+        if ask.kind == "merge":
+            return {"groups": []}
+        return stance_all(ask, "agree")
+
+    async def main():
+        built, port, records = engine(reply=reply, seconding=False)
+        outcome = await built.run()
+        return outcome, built, port, records
+
+    outcome, built, port, records = asyncio.run(main())
+    assert outcome == "consensus"
+    assert any(c["waiting"] and c["ask_set"] == ["H1"] for c in port.checkpoints), "the terminal checkpoint waited on the ask"
+    question = built.docket.questions["H1"]
+    assert question.state == "asked"
+    assert "unanswered" in question.markers and "unasked" not in question.markers, "the ledger says the human was shown it"
+    assert next(r for r in records if r["event"] == "termination")["unasked"] == [], "the event's rollup is present on every termination"
+
+
 def test_the_pass_before_the_report_opens_no_hold_and_moves_none():
     """The last pass reads only releases: a restance there is recorded nowhere, and an objection lands nowhere."""
     import asyncio

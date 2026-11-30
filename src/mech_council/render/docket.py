@@ -10,7 +10,12 @@ from ..modes.base import adapter_for
 def render(docket: Docket, viewer: str, *, extra_sections: list[tuple[str, str]] | None = None) -> str:
     adapter = adapter_for(docket.mode)
     noun = adapter.item_noun_plural
-    out: list[str] = [f"Docket for {viewer} — round {docket.round}", ""]
+    out: list[str] = [f"Docket for {viewer} — round {docket.round}"]
+    if docket.human == "non_blocking":
+        out.append("the run never waits on the council's questions")
+    elif docket.human == "none":
+        out.append("no human on this run: the asks are the report's, not a checkpoint's")
+    out.append("")
 
     for title, body in extra_sections or []:
         out += [f"## {title}", body, ""]
@@ -54,11 +59,12 @@ def render(docket: Docket, viewer: str, *, extra_sections: list[tuple[str, str]]
             question = docket.questions.get(escalation.question_id)
             if question is None:
                 continue
-            out.append(
-                f"    needs_human from {_who([escalation.asker], viewer)}: "
-                f"{question.text} "
-                f"({'effective-blocking' if effective_class(docket, question) == 'blocking' else 'deferred'})"
+            suffix = (
+                f" ({'effective-blocking' if effective_class(docket, question) == 'blocking' else 'deferred'})"
+                if docket.human == "blocking" and question.state == ASKED
+                else ""
             )
+            out.append(f"    needs_human from {_who([escalation.asker], viewer)}: {question.text}{suffix}")
         out.append("")
 
     closed = docket.closed_items()
@@ -83,7 +89,8 @@ def render(docket: Docket, viewer: str, *, extra_sections: list[tuple[str, str]]
 
     shown_asks, weighing, answered_asks = _ask_sections(docket)
     if shown_asks:
-        out.append(f"## Questions for the human ({len(shown_asks)})")
+        shown_title = "Questions the council raised" if docket.human == "none" else "Questions for the human"
+        out.append(f"## {shown_title} ({len(shown_asks)})")
         for question in shown_asks:
             out.append(_question_line(docket, question, viewer))
         out.append("")
@@ -145,7 +152,12 @@ def _notes_section(docket: Docket, viewer: str) -> list[str]:
 
 def _question_line(docket: Docket, question: Question, viewer: str) -> str:
     where = f" (on {question.item_id})" if question.item_id else " (no item)"
-    state = f"answered, round {question.answer_round}" if question.state == ANSWERED else effective_class(docket, question)
+    if question.state == ANSWERED:
+        state = f"answered, round {question.answer_round}"
+    elif docket.human == "blocking":
+        state = effective_class(docket, question)
+    else:
+        state = question.state
     line = f"- {question.id}{where}, {state}: {question.text}"
     if question.askers:
         line += f"\n  asked by {_who(question.askers, viewer)}"

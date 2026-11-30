@@ -69,6 +69,18 @@ def ledger(text: str, qid: str) -> str:
     return next(line for line in text.splitlines() if line.startswith(f"### {qid}"))
 
 
+def plan_docket_with_an_open_ask():
+    """A blocking plan run ending with one open ask: two seats, no stop, so it is deferred."""
+    docket = build(mode="plan", n=2)
+    docket.backing = {"Agent1": "Agent1", "Agent2": "no_preference"}
+    docket.approaches["Agent1"] = state.Approach(agent="Agent1", original="do it")
+    escalations.raise_question(
+        docket, text="is the old table read by anything else?", asker="Agent1", item_id=None, blocking=False, round_=1
+    )
+    escalations.second(docket, qid="H1", agent="Agent2", round_=1)
+    return docket
+
+
 # ------------------------------------------------------ The single renderer's docket
 
 
@@ -154,6 +166,7 @@ def test_open_human_requests_print_with_their_effective_class():
     qid = docket.escalations[("F1", "Agent1")].question_id
     assert qid in text, "the open request prints with its H id"
     assert "deferred" in text, "one seat of three is below the bar"
+    assert ", deferred: which tenant?" in text, "on the run that waits, the ask line carries the class"
 
 
 def test_an_answered_question_is_still_shown_to_the_seats_that_must_follow_it():
@@ -414,6 +427,65 @@ def test_open_questions_print_with_answer_or_skip_and_their_effective_class():
     assert "the tenant is fixed" in answered
 
 
+def test_a_standing_question_carries_its_class_only_on_the_run_that_waits():
+    """The standing-question line under a finding: the class is a run fact in a run that never waits."""
+    docket = build()
+    item(docket, "F1", "a call only a human can make")
+    stance(docket, "F1", "Agent1", state.NEEDS_HUMAN, note="which tenant?")
+    stance(docket, "F1", "Agent2", state.AGREE, note="the tokens file names it")
+    vetted = section(report_review.render(docket, context(outcome="needs_human")), "Not fully vetted")
+    assert "standing question H1 from Metic" in vetted and "(deferred)" in vetted
+    docket.human = "none"
+    docket.questions["H1"].markers.append(escalations.NO_HUMAN)
+    vetted = section(report_review.render(docket, context(human="none", outcome="converged_parked")), "Not fully vetted")
+    assert "standing question H1 from Metic" in vetted
+    assert "(deferred)" not in vetted and "(effective-blocking)" not in vetted, "the header says the council was never asked"
+
+
+def test_the_seats_docket_carries_no_class_in_a_run_that_never_waits():
+    docket = build()
+    docket.human = "none"
+    item(docket, "F1", "a call only a human can make")
+    stance(docket, "F1", "Agent1", state.NEEDS_HUMAN, note="which tenant?")
+    docket.questions["H1"].markers.append(escalations.NO_HUMAN)
+    text = docket_render.render(docket, "Agent2")
+    assert "needs_human from Agent1: which tenant?" in text
+    assert "(deferred)" not in text and "(effective-blocking)" not in text, "the run's posture is not a class per ask"
+    assert ", asked: which tenant?" in text, "the ask line carries the ask's state, not the run's"
+
+
+def test_the_seats_docket_states_the_posture_a_checkpoint_heading_would_carry():
+    """The docket has no checkpoint heading: a run that never waits or never asks says so in its header,
+    and on a run with no human the asks are not listed as questions for one."""
+    for human, posture in (
+        ("non_blocking", "the run never waits on the council's questions"),
+        ("none", "no human on this run: the asks are the report's, not a checkpoint's"),
+    ):
+        docket = build()
+        docket.human = human
+        escalations.raise_question(docket, text="which tenant?", asker="Agent1", item_id=None, round_=1)
+        escalations.second(docket, qid="H1", agent="Agent2", round_=1)
+        text = docket_render.render(docket, "Agent3")
+        assert posture in text, human
+        if human == "none":
+            assert "## Questions the council raised (1)" in text
+            assert "## Questions for the human" not in text
+    assert "never waits" not in docket_render.render(build(), "Agent3"), "the default posture says nothing new"
+
+
+def test_the_effective_class_prints_for_an_open_ask_but_not_for_a_retired_one():
+    """On the run that waits, an open ask carries its class; once it is retired, its fate is its own lines, not a class."""
+    docket = build()
+    item(docket, "F1", "a call")
+    stance(docket, "F1", "Agent1", state.NEEDS_HUMAN, note="which tenant?")
+    qid = docket.escalations[("F1", "Agent1")].question_id
+    text = report_review.render(docket, context(outcome="needs_human"))
+    assert "effective class" in section(text, "Open questions") and "deferred" in ledger(text, qid)
+    escalations.retract(docket, qid=qid, agent="Agent1", round_=2)
+    dropped = report_review.render(docket, context(outcome="consensus"))
+    assert "effective class" not in section(dropped, "Open questions")
+
+
 def test_an_item_less_question_prints_without_an_item_line():
     """A question never stands in for the finding it was raised on."""
     docket = build()
@@ -567,6 +639,74 @@ def test_a_no_human_ask_is_reported_as_recorded_never_asked():
     assert "no_human" in ledger(text, "H1")
     assert "unasked" not in ledger(text, "H1") and "unanswered" not in ledger(text, "H1")
     assert "asked to stop the run" not in text, "the stop machinery never existed on this run"
+    questions = section(text, "Questions the council raised")
+    assert "effective class" not in questions, "a run that never asks defers every ask, and the header says so"
+    assert "deferred" not in ledger(text, "H1"), "the marker would repeat the run's posture on every ask"
+    assert "standing" not in questions and "end state: **deferred**" in questions, "the open ask is deferred, not standing"
+
+
+def test_the_plan_report_names_the_class_of_an_assumed_ask_only_on_the_run_that_waits():
+    """An assumption's kind says why the ask was not answered; the class says only whether the run waited."""
+    docket = build(mode="plan", n=2)
+    docket.backing = {"Agent1": "Agent1", "Agent2": "no_preference"}
+    docket.approaches["Agent1"] = state.Approach(agent="Agent1", original="do it")
+    escalations.raise_question(
+        docket, text="is the old table read by anything else?", asker="chair", item_id=None, blocking=False, round_=1
+    )
+    text = report_plan.render(docket, context(mode="plan", outcome="round_limit_reached"))
+    assert "(H1, deferred)" in text, "on the run that waits, the assumption names the ask's class"
+    docket.human = "none"
+    docket.questions["H1"].markers.append(escalations.NO_HUMAN)
+    recorded = report_plan.render(docket, context(mode="plan", outcome="round_limit_reached", human="none"))
+    assert "(H1, deferred)" not in recorded, "a run that never asks defers every ask; the header says so"
+    assert "no human on this run" in recorded
+
+
+def test_the_plan_assumption_says_the_class_once_when_kind_already_says_it():
+    """kind and the class can be the same word: the line must not print it twice."""
+    docket = build(mode="plan", n=2)
+    docket.backing = {"Agent1": "Agent1", "Agent2": "no_preference"}
+    docket.approaches["Agent1"] = state.Approach(agent="Agent1", original="do it")
+    escalations.raise_question(docket, text="is the old table read by anything else?", asker="Agent1", item_id=None, round_=1)
+    escalations.second(docket, qid="H1", agent="Agent2", round_=1)
+    text = report_plan.render(docket, context(mode="plan", outcome="round_limit_reached"))
+    assert "**deferred** (H1): " in text
+    assert "(H1, deferred)" not in text
+
+
+def test_an_assumed_ask_the_run_waited_on_is_standing_not_deferred():
+    """The run ended owing a blocking ask, not deferring it: the kind says standing, and the class
+    still says the run waited. `deferred` as the kind would contradict the class on the same line."""
+    docket = plan_docket_with_an_open_ask()
+    escalations.stop_for(docket, qid="H1", agent="Agent1", round_=1)
+    escalations.stop_for(docket, qid="H1", agent="Agent2", round_=1)
+    text = report_plan.render(docket, context(mode="plan", outcome="needs_human"))
+    assumptions = section(text, "Assumptions")
+    assert "**standing** (H1, blocking): " in assumptions, "an owed blocking ask is standing; deferred would say the run went on without it"
+    assert "nothing was assumed in its place" in assumptions
+    assert "whatever the seats did in its place" not in assumptions, "an owed ask was not assumed past"
+
+
+def test_a_moot_ask_in_the_plan_ledger_is_moot_not_standing():
+    """The council settled the ask's item under it: the ledger says moot — `standing` would say the
+    run waited on it, `deferred` would say its answer was assumed in its place."""
+    docket = build(mode="plan")
+    item(docket, "F1", "a call only a human can make")
+    stance(docket, "F1", "Agent1", state.NEEDS_HUMAN, note="which tenant?")
+    stance(docket, "F1", "Agent2", state.AGREE, note="the tokens file names it")
+    stance(docket, "F1", "Agent3", state.AGREE, note="same")
+    qid = docket.escalations[("F1", "Agent1")].question_id
+    escalations.retire(docket.escalations[("F1", "Agent1")], 2)  # the hold goes, the ask stays open
+    # what the engine does at a closure: close the item, then moot the asks it answers
+    for event, fields in dispositions.closure_pass(docket, 2):
+        if event == "item_closed" and fields["disposition"] != state.SPLIT:
+            escalations.moot_item_asks(docket, item_id=fields["id"], disposition=fields["disposition"], round_=2)
+    assert docket.items["F1"].closed, "the settlement the moot marker records"
+    text = report_plan.render_record(docket, context(mode="plan"))
+    human_input = section(text, "Human input")
+    assert f"{qid} (moot)" in human_input
+    assert "standing" not in human_input and "deferred" not in human_input
+    assert "moot with F1" in human_input and "nothing was assumed in its place" in human_input
 
 
 def test_a_no_human_ask_in_the_plan_ledger_is_never_asked_not_standing():
@@ -598,11 +738,67 @@ def test_a_held_back_ask_in_the_plan_ledger_is_unseconded_not_standing():
     assert "standing" not in human_input and "never settled" not in human_input
 
 
+def test_a_passover_ask_in_a_never_waiting_plan_ledger_is_unanswered_not_standing():
+    """A run that never waits defers its open asks: the one it showed and the human passed over is
+    unanswered — `standing` would say the run is waiting on an answer that will never come."""
+    docket = build(mode="plan")
+    docket.human = "non_blocking"
+    escalations.raise_question(docket, text="which palette?", asker="Agent1", item_id=None, round_=1)
+    escalations.second(docket, qid="H1", agent="Agent2", round_=1)
+    docket.questions["H1"].markers.append("unanswered")
+    text = report_plan.render_record(docket, context(human="non_blocking"))
+    human_input = section(text, "Human input")
+    assert "H1 (unanswered)" in human_input
+    assert "standing" not in human_input
+
+
+def test_an_open_ask_the_run_did_not_wait_on_is_deferred_not_standing():
+    """The run that waits ended below the ask's bar: the ledger says `deferred`, as the assumptions
+    already do — `standing` would say the run is still waiting on it."""
+    docket = plan_docket_with_an_open_ask()
+    human_input = section(report_plan.render_record(docket, context(mode="plan", outcome="consensus")), "Human input")
+    assert "H1 (deferred)" in human_input
+    assert "standing" not in human_input, "the run ended without the bar: it owes nothing here"
+    assumptions = section(report_plan.render(docket, context(mode="plan", outcome="consensus")), "Assumptions")
+    assert "**deferred** (H1): " in assumptions, "the ledger and the assumptions agree on the word"
+
+
+def test_a_passover_ask_on_the_waiting_run_is_unanswered_not_standing():
+    """Shown at the run's end and passed over: the ledger says `unanswered` — `standing` would say
+    the run is waiting on an answer that will never come, for an ask it never waited on."""
+    docket = plan_docket_with_an_open_ask()
+    docket.questions["H1"].markers.append("unanswered")
+    human_input = section(report_plan.render_record(docket, context(mode="plan", outcome="consensus")), "Human input")
+    assert "H1 (unanswered)" in human_input
+    assert "standing" not in human_input
+
+
+def test_an_owed_ask_the_human_passed_is_unanswered_and_still_owed():
+    """The run ended waiting on the blocking ask the human passed over: the ledger says the human
+    was shown it and never answered, and names the debt — nothing was assumed in its place."""
+    docket = plan_docket_with_an_open_ask()
+    escalations.stop_for(docket, qid="H1", agent="Agent1", round_=1)
+    escalations.stop_for(docket, qid="H1", agent="Agent2", round_=1)
+    docket.questions["H1"].markers.append("unanswered")
+    ctx = context(mode="plan", outcome="needs_human")
+    human_input = section(report_plan.render_record(docket, ctx), "Human input")
+    assert "H1 (unanswered)" in human_input
+    assert "the run ended owing this: nothing was assumed in its place" in human_input
+    assumptions = section(report_plan.render(docket, ctx), "Assumptions")
+    assert "**unanswered** (H1, blocking)" in assumptions, "the class is still printed: the run waited"
+    assert "the run ended owing this" in assumptions
+
+
 def test_the_report_header_names_the_posture_that_never_waits_or_never_asks():
-    for human, wanted in (("non_blocking", "the run never waited"), ("none", "the council was never asked")):
+    for human, wanted, title in (
+        ("non_blocking", "the run never waited", "Open questions for the human"),
+        ("none", "the council was never asked", "Questions the council raised"),
+    ):
         docket = build()
+        docket.human = human  # the run's own record of the posture; the context carries the same
         text = report_review.render(docket, context(human=human))
         assert f"- questions: {human}" in text and wanted in text, human
+        assert f"## {title}" in text, "the section title says the posture the header says"
     plain = report_review.render(build(), context())
     assert "- questions:" not in plain, "the default posture says nothing new"
 
