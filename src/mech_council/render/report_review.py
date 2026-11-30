@@ -20,6 +20,7 @@ from ..deliberation.state import (
     UNHEARD,
     UNSEEN,
     Docket,
+    Escalation,
     Item,
     Question,
 )
@@ -435,8 +436,14 @@ def _open_questions(docket: Docket, context: ReportContext) -> list[Block]:
                     )
                 )
             )
-        if question.retracted_by:
+        exits = [esc for esc in _escalations_for(docket, question) if esc.state != STANDING]
+        # the retraction the hold's exit caused prints as the hold's line, not twice
+        if question.retracted_by and not any(
+            esc.asker == question.retracted_by and esc.end_round == question.retracted_round for esc in exits
+        ):
             out.append(ListItem(T(f"retracted by {_names([question.retracted_by], context)} in round {question.retracted_round}")))
+        for esc in exits:
+            out.append(ListItem(T(f"hold {esc.state} by {_names([esc.asker], context)} in round {esc.end_round}")))
         if question.merged_into:
             out.append(ListItem(T(f"folded into {question.merged_into}: one ask now asked by the seats behind both")))
         if question.moot_with:
@@ -463,11 +470,10 @@ def _open_questions(docket: Docket, context: ReportContext) -> list[Block]:
                         )
                     )
                 )
-            if escalation.asker in question.askers:
-                if escalation.defense:
-                    out.append(ListItem(T(f"defense from {caption(escalation.asker, context.captions)}: ", escalation.defense)))
-                elif escalation.undefended:
-                    out.append(ListItem(T(f"no defense: {caption(escalation.asker, context.captions)} did not answer the challenge")))
+            if escalation.defense:
+                out.append(ListItem(T(f"defense from {caption(escalation.asker, context.captions)}: ", escalation.defense)))
+            elif escalation.undefended:
+                out.append(ListItem(T(f"no defense: {caption(escalation.asker, context.captions)} did not answer the challenge")))
         if question.recommendation:
             out.append(ListItem(T("asker's recommendation: ", question.recommendation)))
         if question.answer:
@@ -507,18 +513,16 @@ def _questions_on(docket: Docket, item: Item, states: tuple[str, ...]) -> list[Q
     return out
 
 
-def _escalations_for(docket: Docket, question: Question):
-    return [esc for esc in docket.escalations.values() if esc.question_id == question.id or esc.item_id == question.item_id]
+def _escalations_for(docket: Docket, question: Question) -> list[Escalation]:
+    """The holds that raised this ask: a hold's ending prints under the ask it raised, not under a sibling ask on its item."""
+    return [esc for esc in docket.escalations.values() if esc.question_id == question.id]
 
 
 def _markers(docket: Docket, question: Question) -> list[str]:
+    # the ask's own marks; a hold's ending state prints as its "hold ..." line in the block
     out = list(question.markers)
-    for esc in _escalations_for(docket, question):
-        if esc.item_id == question.item_id and esc.asker in question.askers:
-            if esc.state != STANDING and esc.state not in out:
-                out.append(esc.state)
-            if esc.undefended and "undefended" not in out:
-                out.append("undefended")
+    if "undefended" not in out and any(esc.undefended for esc in _escalations_for(docket, question)):
+        out.append("undefended")
     if question.state == ASKED and (held := held_back(docket, question)) and held not in out:
         out.append(held)
     if question.state == ASKED and effective_class(docket, question) == "deferred":

@@ -451,6 +451,81 @@ def test_a_retracted_ask_is_reported_as_dropped_by_named_seat():
     assert "withdrawn" in ledger(text, "H1") and "Metic" in section(text, "Open questions")
 
 
+def test_a_withdrawn_hold_never_reads_as_the_ask_being_withdrawn():
+    """A seat's needs_human hold can end while the seat still backs the ask: the ask stays standing,
+    its header carries no retraction mark, and the hold's exit is named in the block."""
+    docket = build()
+    item(docket, "F1", "a call")
+    stance(docket, "F1", "Agent1", state.NEEDS_HUMAN, note="which tenant?")
+    stance(docket, "F1", "Agent2", state.NEEDS_HUMAN, note="which tenant?")
+    stance(docket, "F1", "Agent3", state.NEEDS_HUMAN, note="which tenant?")
+    stance(docket, "F1", "Agent3", state.AGREE, note="the tokens file names it")
+    escalations.second(docket, qid="H1", agent="Agent3", round_=2)
+    text = report_review.render(docket, context())
+    header = ledger(text, "H1")
+    assert "withdrawn" not in header, header
+    block = section(text, "Open questions")
+    h1 = block[block.index("### H1") :]
+    end = next(line for line in h1.splitlines() if "end state" in line)
+    assert "standing" in end and "withdrawn" not in end
+    assert "hold withdrawn by Coworker (Agent3) in round 1" in block
+    f1 = section(text, "Not fully vetted")
+    assert "standing question H1 from Metic (Agent1)" in f1
+    assert "standing question H1 from Coworker (Agent3)" not in f1
+
+
+def test_a_released_holds_retraction_prints_once():
+    """The ask a hold raised goes with the hold: a sole asker's release prints as the hold's
+    line, not as a second retraction line for the ask it carries."""
+    docket = build()
+    item(docket, "F1", "a call")
+    stance(docket, "F1", "Agent1", state.NEEDS_HUMAN, note="which tenant?")
+    stance(docket, "F1", "Agent1", state.AGREE, note="the tokens file names it")
+    text = report_review.render(docket, context())
+    header = ledger(text, "H1")
+    assert "withdrawn" in header, header
+    block = section(text, "Open questions")
+    assert "hold withdrawn by Metic (Agent1) in round 1" in block
+    assert "retracted by" not in block
+
+
+def test_a_retired_hold_never_masks_the_answer_it_covered():
+    """Retiring the holds a human answer covered must not print as the ask's own state."""
+    docket = build()
+    item(docket, "F1", "a call")
+    stance(docket, "F1", "Agent1", state.NEEDS_HUMAN, note="which tenant?")
+    question = docket.questions["H1"]
+    question.state, question.answer, question.answer_round = state.ANSWERED, "the tokens file", 2
+    escalation = docket.escalations[("F1", "Agent1")]
+    escalation.state, escalation.end_round = state.RETIRED, 2
+    text = report_review.render(docket, context(outcome="consensus"))
+    header = ledger(text, "H1")
+    assert "answered" in header and "retired" not in header, header
+    assert "hold retired by Metic (Agent1) in round 2" in section(text, "Open questions")
+
+
+def test_a_demoted_hold_marks_the_ask_undefended_not_demoted():
+    """A challenge the asker never answered demotes the hold and drops the asker from the ask:
+    the ask keeps standing behind its remaining seat and carries the undefended mark, while the
+    demotion and the missing defense print as the hold's lines."""
+    docket = build()
+    item(docket, "F1", "a call")
+    stance(docket, "F1", "Agent1", state.NEEDS_HUMAN, note="which tenant?")
+    escalations.second(docket, qid="H1", agent="Agent2", round_=1)
+    escalation = docket.escalations[("F1", "Agent1")]
+    # the engine's demotion, in its order: demote, release the stop, drop the hold's ask
+    escalations.demote(escalation, 2)
+    escalations.release_stops(docket, item_id="F1", agent="Agent1")
+    escalations.drop_ask(docket, escalation, "Agent1", 2)
+    text = report_review.render(docket, context())
+    header = ledger(text, "H1")
+    assert "undefended" in header and "demoted" not in header, header
+    block = section(text, "Open questions")
+    assert "hold demoted by Metic (Agent1) in round 2" in block
+    assert "no defense: Metic (Agent1) did not answer the challenge" in block
+    assert "asked by: Senior (Agent2)" in block
+
+
 def test_a_folded_ask_still_names_who_raised_it():
     """The fold moves the askers onto the survivor and empties the folded id's list: neither report
     may print the folded ask as nobody's."""
