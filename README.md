@@ -1,5 +1,10 @@
 # mech-council
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/ConnorPietrasik/mech-council/master/council.png" alt="mech-council">
+</p>
+
+
 A council of coding agents that reviews a project, plans a task, implements one — or fixes a review's findings.
 
 `mech-council` convenes a council that you describe in a `council.toml` file (seats and a chair, each a [`pi`](https://github.com/earendil-works/pi) session on any model and provider you like). The seats read your code, argue about it, and have to sign off; the chair merges duplicate findings, compares plans and notices when a seat is not making any progress. At the end of the run you receive a report with the findings.
